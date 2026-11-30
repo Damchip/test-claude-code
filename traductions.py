@@ -525,6 +525,16 @@ MAILS = {
                "Hello,\n\nTo choose a new password, open this link (valid for 1 hour):\n{lien}\n\n"
                "If you did not request this, you can ignore this email.\n\n{atelier}"),
     },
+    "mdp_modifie": {
+        "fr": ("{atelier} — votre mot de passe a été modifié",
+               "Bonjour,\n\nLe mot de passe de votre espace client ({email}) vient d'être modifié par l'atelier.\n"
+               "Le nouveau mot de passe vous est communiqué directement par l'atelier ; vous pourrez le changer "
+               "dans Paramètres.\n\nSi vous n'avez rien demandé, contactez-nous sans attendre.\n\n{atelier}"),
+        "en": ("{atelier} — your password has been changed",
+               "Hello,\n\nThe password of your customer area ({email}) has just been changed by the workshop.\n"
+               "The workshop will give you the new password directly; you can change it under Settings.\n\n"
+               "If you did not ask for this, please contact us right away.\n\n{atelier}"),
+    },
     "fichier_pret": {
         "fr": ("{atelier} — {numero} : fichier prêt",
                "Bonjour,\n\nVotre fichier {numero} est prêt{version}. Téléchargez-le depuis votre espace client :\n{lien}\n\n{atelier}"),

@@ -306,6 +306,27 @@ def changer_mdp(db_path, client_id, actuel, nouveau):
         con.execute("UPDATE clients SET mdp_hash = ? WHERE id = ?", (generate_password_hash(nouveau), client_id))
 
 
+def definir_mdp(db_path, client_id, nouveau, utilisateur_id=None):
+    """Mot de passe fixé par l'atelier (administrateur), sans connaître l'ancien : celui du titulaire, ou d'un
+    utilisateur rattaché au compte. Les liens « mot de passe oublié » / invitation en cours sont annulés.
+    Renvoie {email, langue, nom} de la personne concernée."""
+    c = get_client(db_path, client_id)
+    if not c or c["email"].endswith("@invalid"):
+        raise ErreurCompte("Client introuvable.")
+    _verifier_mdp(nouveau)
+    with connect(db_path) as con:
+        if utilisateur_id:
+            u = con.execute("SELECT * FROM utilisateurs WHERE id = ? AND client_id = ?", (utilisateur_id, client_id)).fetchone()
+            if not u or u["email"].endswith("@invalid"):
+                raise ErreurCompte("Utilisateur introuvable sur ce compte.")
+            con.execute("UPDATE utilisateurs SET mdp_hash = ? WHERE id = ?", (generate_password_hash(nouveau), utilisateur_id))
+            con.execute("DELETE FROM jetons WHERE client_id = ? AND utilisateur_id = ?", (client_id, utilisateur_id))
+            return {"email": u["email"], "langue": u["langue"] or c.get("langue"), "nom": u["nom"]}
+        con.execute("UPDATE clients SET mdp_hash = ? WHERE id = ?", (generate_password_hash(nouveau), client_id))
+        con.execute("DELETE FROM jetons WHERE client_id = ? AND utilisateur_id IS NULL", (client_id,))
+    return {"email": c["email"], "langue": c.get("langue"), "nom": c["contact"]}
+
+
 def lister_clients(db_path):
     with connect(db_path) as con:
         rows = con.execute(

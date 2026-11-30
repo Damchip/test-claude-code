@@ -3,6 +3,16 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.70.0
+**Mot de passe d'un client modifiable depuis l'outil atelier**
+- Onglet **Clients** → fiche du client → **Changer le mot de passe du client** : saisis le nouveau mot de passe ou
+  clique **Générer** (16 caractères faciles à dicter), puis Enregistrer. Fonctionne pour le titulaire et pour chaque
+  utilisateur rattaché au compte. Utile quand le client est au téléphone ou ne reçoit pas l'e-mail d'invitation.
+- Réservé aux **administrateurs** de l'atelier ; l'action est notée au journal (qui, quel compte — jamais le mot de passe).
+- Le mot de passe n'est pas envoyé par e-mail : tu le transmets toi-même. Si les e-mails sont réglés, la personne
+  reçoit seulement un message l'informant du changement. Les liens « mot de passe oublié » en cours sont annulés.
+- Le client peut ensuite le changer lui-même dans Paramètres.
+
 ## v1.69.1
 **Remise en état de l'installation en ligne** (constats faits sur les données du serveur au 30/11)
 - **Tâches planifiées absentes : ça se voit enfin.** En ligne, si la tâche cron de l'hébergeur ne tourne pas (jamais

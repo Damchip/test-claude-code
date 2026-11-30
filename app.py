@@ -50,7 +50,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.69.1"
+APP_VERSION = "1.70.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -136,6 +136,7 @@ def _refuser_requetes_inter_sites():
 
 # Actions réservées aux administrateurs quand des comptes atelier existent
 ADMIN_ENDPOINTS = {"settings_set", "portal_config_set", "clients_supprimer", "clients_credits", "clients_facture",
+                   "clients_mdp",
                    "fs_reglages_set", "clients_smtp_set", "backups_restore", "backups_import",
                    "equipe_creer", "equipe_modifier", "equipe_securite", "fs_sauvegarde_externe", "fs_sms_test",
                    "maj_etat", "maj_verifier", "maj_installer", "maj_zip", "maj_revenir", "maj_reglages",
@@ -213,6 +214,7 @@ JOURNAL_ACTIONS = {
     "fs_refuser": "Refus + remboursement", "fs_statut": "Changement de statut",
     "clients_statut": "Statut client", "clients_creer": "Compte client créé", "clients_inviter": "Invitation renvoyée", "clients_credits": "Crédits (ajustement)", "clients_facture": "Facture hors ligne",
     "clients_supprimer": "Suppression de compte (RGPD)", "clients_niveau": "Niveau client",
+    "clients_mdp": "Mot de passe client modifié",
     "fs_reglages_set": "Réglages fileservice", "clients_smtp_set": "Réglages e-mail",
     "equipe_creer": "Compte atelier créé", "equipe_modifier": "Compte atelier modifié",
     "passerelle_livrer": "Livraison (PC atelier)", "passerelle_statut": "Changement de statut (PC atelier)",
@@ -251,6 +253,8 @@ def _journaliser(resp):
                                              b.get("niveau"), b.get("credits") and f"{b.get('credits')} cr.",
                                              b.get("ht") and f"{b.get('ht')} € HT", b.get("reference"),
                                              request.form.get("note")) if x)
+        if ep == "clients_mdp":
+            detail = (resp.get_json(silent=True) or {}).get("email") or ""
         qui = g.tech["nom"] if getattr(g, "tech", None) else (f"PC · {g.passerelle['nom']}" if getattr(g, "passerelle", None) else "")
         equipe.noter(FS_DB, qui, JOURNAL_ACTIONS[ep], cible, detail)
     except Exception:
@@ -920,7 +924,7 @@ def clients_list():
               "designation": factures.designation_pack(p)} for p in catalogue.PACKS_CREDITS]
     clients = comptes.lister_clients(FS_DB)
     for c in clients:
-        c["utilisateurs"] = [{"nom": u["nom"], "email": u["email"], "actif": u["actif"]}
+        c["utilisateurs"] = [{"id": u["id"], "nom": u["nom"], "email": u["email"], "actif": u["actif"]}
                              for u in comptes.lister_utilisateurs(FS_DB, c["id"])]
     return jsonify({"clients": clients, "packs": packs,
                     "niveaux": catalogue.remises(load_portal_config())})
@@ -1014,6 +1018,30 @@ def clients_inviter():
         "invitation", c.get("langue"), atelier=cfg.get("shop_name") or "E85-FRANCE", societe=c["societe"],
         lien=lien, email=c["email"]))
     return jsonify({"ok": True, "mail": "Invitation renvoyée." if ok else err, "lien": None if ok and base else lien})
+
+
+@app.route("/clients/mdp", methods=["POST"])
+def clients_mdp():
+    """Un administrateur fixe le mot de passe d'un client (titulaire ou utilisateur rattaché) : client au téléphone,
+    e-mail d'invitation non reçu… Le mot de passe n'est ni journalisé ni envoyé par e-mail : l'atelier le transmet."""
+    b = request.json or {}
+    _fs_init()
+    try:
+        cid, uid = int(b.get("id") or 0), int(b.get("utilisateur_id") or 0) or None
+    except (TypeError, ValueError):
+        return jsonify({"error": "Client introuvable."}), 404
+    try:
+        qui = comptes.definir_mdp(FS_DB, cid, str(b.get("mdp") or ""), uid)
+    except comptes.ErreurCompte as e:
+        return jsonify({"error": str(e)}), 404 if "introuvable" in str(e) else 400
+    cfg = load_portal_config()
+    prevenu = False
+    if mailer.configure(cfg.get("smtp") or {}):   # prévenir la personne (sans le mot de passe) : un changement ne passe pas inaperçu
+        prevenu, _ = _mail_client(qui["email"], *traductions.mail(
+            "mdp_modifie", qui["langue"], atelier=cfg.get("shop_name") or "E85-FRANCE", email=qui["email"]))
+    return jsonify({"ok": True, "email": qui["email"], "prevenu": bool(prevenu),
+                    "mail": f"Mot de passe modifié pour {qui['email']} : communique-le au client."
+                            + (" Un e-mail l'informe du changement (sans le mot de passe)." if prevenu else "")})
 
 
 @app.route("/clients/supprimer", methods=["POST"])

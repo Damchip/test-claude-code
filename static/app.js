@@ -3436,11 +3436,34 @@ async function loadClients() {
           </div>
           <div class="c-facs muted small" data-cfacs="${c.id}"></div>
         </details>
+        ${c.email.endsWith("@invalid") ? "" : `<details class="job-sub" style="margin-top:6px">
+          <summary class="muted small">Changer le mot de passe du client</summary>
+          <div class="patch-row" style="margin-top:6px">
+            ${(c.utilisateurs || []).filter(u => u.actif).length ? `<label>Compte <select class="c-mdp-qui">
+              <option value="">${esc(c.contact || "Titulaire")} — ${esc(c.email)}</option>
+              ${c.utilisateurs.filter(u => u.actif).map(u => `<option value="${u.id}">${esc(u.nom)} — ${esc(u.email)}</option>`).join("")}
+            </select></label>` : ""}
+            <input type="text" class="c-mdp" placeholder="nouveau mot de passe (10 caractères minimum)" autocomplete="off" spellcheck="false" style="flex:1;min-width:220px">
+            <button class="ghost sm" data-cmdpgen="${c.id}" title="Propose un mot de passe aléatoire">Générer</button>
+            <button class="patchbtn sm" data-cmdp="${c.id}">Enregistrer</button>
+          </div>
+          <div class="muted small" style="margin-top:4px">Le client garde son accès actuel jusqu'à l'enregistrement. Le mot de passe n'est ni envoyé par e-mail ni gardé en clair : note-le et transmets-le toi-même.</div>
+        </details>`}
         <div class="c-out muted small"></div>
       </div>
       <div class="inbox-actions">${actions}${suppr}</div>
     </div>`;
   }).join("");
+}
+
+// Mot de passe aléatoire tiré sans biais dans `alpha` (générateur du navigateur)
+function motDePasseAleatoire(alpha, n) {
+  const out = [], limite = 256 - (256 % alpha.length), tirage = new Uint8Array(1);
+  while (out.length < n) {
+    crypto.getRandomValues(tirage);
+    if (tirage[0] < limite) out.push(alpha[tirage[0] % alpha.length]);
+  }
+  return out.join("");
 }
 
 // Packs de crédits (catalogue.py), fournis par /clients
@@ -3469,6 +3492,25 @@ $("#clientsList").addEventListener("click", async e => {
     if (e.target.dataset.cinv) {
       const d = await postJSON("/clients/inviter", { id: +e.target.dataset.cinv });
       alert(d.mail + (d.lien ? "\n\nLien à transmettre au client :\n" + d.lien : ""));
+      return;
+    }
+    if (e.target.dataset.cmdpgen) {
+      // 16 caractères sans 0/O, 1/l/I : faciles à dicter au téléphone
+      const alpha = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+      const champ = row.querySelector(".c-mdp");
+      champ.value = motDePasseAleatoire(alpha, 16);
+      champ.focus(); champ.select();
+      return;
+    }
+    if (e.target.dataset.cmdp) {
+      const champ = row.querySelector(".c-mdp"), mdp = champ.value;
+      const sel = row.querySelector(".c-mdp-qui");
+      const qui = sel && sel.value ? sel.options[sel.selectedIndex].textContent.trim() : row.querySelector(".job-top b").textContent;
+      if (mdp.length < 10) { out.textContent = "Le mot de passe doit faire au moins 10 caractères."; return; }
+      if (!confirm(`Remplacer le mot de passe de ${qui} ?\nL'ancien ne fonctionnera plus.`)) return;
+      const d = await postJSON("/clients/mdp", { id: +e.target.dataset.cmdp, mdp, utilisateur_id: sel && sel.value ? +sel.value : null });
+      out.textContent = d.mail;
+      champ.focus(); champ.select();   // encore affiché : à copier avant de quitter la page
       return;
     }
     if (e.target.dataset.csuppr) {
