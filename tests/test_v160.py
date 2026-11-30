@@ -1,4 +1,4 @@
-"""Tests v1.60 — tarifs des prestations réglés depuis l'outil atelier (prix et retrait de l'offre uniquement)."""
+"""Tests v1.60 — tarifs des prestations réglés depuis l'outil atelier (prix et retrait de l'offre)."""
 import json
 import os
 import re
@@ -32,14 +32,16 @@ class TarifsCatalogueTests(unittest.TestCase):
         self.assertEqual(catalogue.devis("vl", ["stage1"])["total"], base)
         self.assertEqual(len(catalogue.PRESTATIONS["vl"]), len(catalogue._DEFAUTS["PRESTATIONS"]["vl"]))
 
-    def test_rien_d_autre_que_des_prix(self):
-        t = catalogue.normaliser_tarifs({"prestations": {"vl.stage1": {"prix": 70, "nom": "Autre chose"},
+    def test_rien_d_autre_que_des_reglages_connus(self):
+        # depuis la v1.71 le nom se règle aussi (tests/test_v171.py) ; les clés inconnues restent ignorées
+        t = catalogue.normaliser_tarifs({"prestations": {"vl.stage1": {"prix": 70, "code": "autre", "type": "x"},
                                                          "vl.nouvelle": {"prix": 10}},
                                          "nouvelles": [{"code": "x", "nom": "x", "prix": 1}]})
         self.assertEqual(t, {"prestations": {"vl.stage1": {"prix": 70}}})
         catalogue.appliquer_tarifs({"tarifs": t})
         self.assertEqual({p["code"] for p in catalogue.PRESTATIONS["vl"]} - {p["code"] for p in catalogue._DEFAUTS["PRESTATIONS"]["vl"]}, set())
-        self.assertEqual(next(p for p in catalogue.PRESTATIONS["vl"] if p["code"] == "stage1")["nom"], "Stage 1")
+        stage1 = next(p for p in catalogue.PRESTATIONS["vl"] if p["code"] == "stage1")
+        self.assertEqual((stage1["nom"], stage1["type"]), ("Stage 1", "Stage 1"))
         for mauvais in ("-5", "abc", 999999):
             with self.assertRaises(ValueError):
                 catalogue.normaliser_tarifs({"prestations": {"vl.stage1": {"prix": mauvais}}})

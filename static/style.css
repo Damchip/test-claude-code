@@ -500,3 +500,20 @@ table.tarifs td:last-child{width:12%}
   background:#3a1616;color:#ffd7d7;padding:9px 22px;font:inherit;font-size:13px;line-height:1.4;cursor:pointer}
 .sante-bandeau:hover{background:#4a1b1b}
 .sante-bandeau.hidden{display:none}
+/* Tarifs : noms et descriptions modifiables, prestations ajoutées (v1.71) */
+.tarifs-libelle{display:flex;align-items:flex-start;gap:8px}
+.tarifs-libelle .tarifs-actif{margin-top:8px;flex:none}
+.tarifs-textes{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+.tarifs-nom,.tarifs-desc,.tarifs-ajout input[type=text],.tarifs-ajout input[type=number]{background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:5px 8px;font:inherit;font-size:13px;width:100%;box-sizing:border-box}
+.tarifs-desc{font-size:12px;color:var(--muted)}
+.tarifs-nom.modifie,.tarifs-desc.modifie{border-color:var(--accent)}
+.tarifs-nom:focus,.tarifs-desc:focus{outline:none;border-color:var(--accent)}
+table.tarifs td:last-child{width:22%}
+/* lignes plus hautes (nom + description) : le filet passe sous la ligne entière, plus sous chaque cellule */
+table.tarifs td{border-bottom:none;vertical-align:top}
+table.tarifs tr{border-bottom:1px solid var(--line)}
+table.tarifs tr:has(> .tarifs-cat){border-bottom:none}
+table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
+.tarifs-suppr{margin-left:6px}
+.tarifs-ajout{margin-top:14px;padding:10px 12px;border:1px dashed var(--line);border-radius:10px}
+.tarifs-ajout summary{cursor:pointer}

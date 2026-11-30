@@ -750,9 +750,11 @@ automatique chez l'hébergeur), retour à la version précédente, installation 
 d'installation automatique la nuit. En local, relance ensuite les deux lanceurs .bat.
 
 ### Tarifs
-Catalogue, packs, garanties et prix des packs de crédits : `catalogue.py` (prix en crédits,
-1 crédit = 2,50 € HT, TVA 20 %). Les **prix** se règlent aussi dans l'outil atelier (administrateur) :
-Fileservice → **Tarifs des prestations** (prix, retrait d'une prestation de l'offre, retour aux prix d'origine). Le prix de chaque demande est toujours recalculé par le serveur.
+Catalogue d'origine, packs, garanties et prix des packs de crédits : `catalogue.py` (prix en crédits,
+1 crédit = 2,50 € HT, TVA 20 %). Tout se règle dans l'outil atelier (administrateur) :
+Fileservice → **Tarifs des prestations** — prix, **nom et description** de chaque prestation, retrait d'une prestation de
+l'offre, **ajout de tes propres prestations** (« ＋ Ajouter une prestation »), retour aux prix d'origine.
+Le prix de chaque demande est toujours recalculé par le serveur ; une demande passée garde son nom et son prix.
 Un client pro d'un autre pays de l'UE avec un numéro de TVA est facturé HT (autoliquidation).
 
 ### E-mails (O2switch)

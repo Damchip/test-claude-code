@@ -50,7 +50,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.70.0"
+APP_VERSION = "1.71.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -1192,21 +1192,22 @@ def _tarifs_atelier():
 
 @app.route("/fs/tarifs")
 def fs_tarifs():
-    return jsonify({"lignes": catalogue.tableau_tarifs(load_portal_config()), "prix_credit": catalogue.PRIX_CREDIT_EUR})
+    return jsonify({"lignes": catalogue.tableau_tarifs(load_portal_config()), "prix_credit": catalogue.PRIX_CREDIT_EUR,
+                    "ajout": catalogue.options_ajout()})
 
 
 @app.route("/fs/tarifs", methods=["POST"])
 def fs_tarifs_set():
-    """Prix des prestations existantes et retrait de l'offre ; les prestations elles-mêmes ne se créent pas ici."""
+    """Prix, retrait de l'offre, noms et descriptions des prestations ; prestations ajoutées par l'atelier."""
     try:
-        t = catalogue.normaliser_tarifs((request.json or {}).get("tarifs"))
+        t = catalogue.normaliser_tarifs((request.json or {}).get("tarifs"), creer_codes=True)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     cfg = load_portal_config()
     cfg["tarifs"] = t
     _save_portal_config(cfg)
     catalogue.appliquer_tarifs(cfg)
-    return jsonify({"ok": True, "lignes": catalogue.tableau_tarifs(cfg)})
+    return jsonify({"ok": True, "lignes": catalogue.tableau_tarifs(cfg), "ajout": catalogue.options_ajout()})
 
 
 def _fichiers_distants():

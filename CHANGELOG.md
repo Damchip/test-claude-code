@@ -3,6 +3,24 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.71.0
+**Prestations : noms modifiables et ajout de tes propres prestations** (Fileservice → Tarifs des prestations)
+- **Renommer** : le nom et la description de chaque prestation et service se modifient dans la liste, comme les prix ;
+  le nom des packs, des garanties et des modes de retour aussi. Le nom d'origine reste visible en survolant le champ.
+- **Ajouter** : « ＋ Ajouter une prestation » — pour un type de véhicule ou pour tous, avec nom, description, prix,
+  prix « ouverture au siège » (facultatif) et, si elle correspond à un type de la bibliothèque, la livraison en un clic.
+  Elle est proposée aussitôt aux clients, dans l'espace client comme par l'API. 40 prestations ajoutées au plus.
+- **Supprimer** une prestation ajoutée : bouton sur sa ligne. Celles d'origine ne se suppriment pas, elles se retirent de
+  l'offre en les décochant, comme avant.
+- Les demandes déjà passées gardent le nom et le prix du jour de la commande, même après un renommage ou une suppression.
+- Deux prestations d'une même liste ne peuvent pas porter le même nom. « Revenir aux prix d'origine » ne touche plus
+  qu'aux prix et aux retraits : les noms modifiés et les prestations ajoutées sont conservés.
+- Les noms saisis ici ne sont pas traduits : un client en anglais les voit tels que tu les as écrits.
+
+**Sous le capot**
+- Calcul du tarif : la recherche de la combinaison de packs ne porte plus que sur les prestations qui entrent dans un
+  pack ; le résultat est identique (vérifié contre l'ancien calcul) et reste immédiat avec un long catalogue.
+
 ## v1.70.0
 **Mot de passe d'un client modifiable depuis l'outil atelier**
 - Onglet **Clients** → fiche du client → **Changer le mot de passe du client** : saisis le nouveau mot de passe ou

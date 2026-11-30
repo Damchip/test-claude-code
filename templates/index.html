@@ -344,10 +344,26 @@
 
       <details class="dash-card" style="margin-top:22px" id="tarifsCard">
         <summary><b>Tarifs des prestations</b> <span class="muted small">(prix en crédits · 1 crédit = 2,50 € HT)</span></summary>
-        <p class="muted small">Modifie les prix, ou décoche une prestation pour la retirer de l'offre. Les changements
-          s'appliquent tout de suite aux nouvelles demandes (les demandes déjà payées gardent leur prix).
-          Pour créer une nouvelle prestation, demande une mise à jour du catalogue.</p>
+        <p class="muted small">Modifie les prix, les noms et les descriptions, décoche une prestation pour la retirer de l'offre,
+          ou ajoute les tiennes en bas de la liste. Les changements s'appliquent tout de suite aux nouvelles demandes
+          (les demandes déjà payées gardent leur nom et leur prix).</p>
         <div id="tarifsListe"></div>
+        <details class="tarifs-ajout" id="tarifsAjout">
+          <summary><b>＋ Ajouter une prestation</b></summary>
+          <div class="patch-row" style="margin:10px 0 4px">
+            <label>Proposée pour <select id="taCible"></select></label>
+            <label>Nom <input type="text" id="taNom" placeholder="ex : Cartographie sur banc" style="width:220px"></label>
+            <label style="flex:1;min-width:220px">Description <input type="text" id="taDesc" placeholder="une ligne, affichée sous le nom"></label>
+            <label>Prix (crédits) <input type="number" id="taPrix" min="0" step="1" style="width:90px"></label>
+            <label title="Prix quand le calculateur est envoyé au siège pour ouverture. Vide : option non proposée.">Ouverture au siège
+              <input type="number" id="taSiege" min="0" step="1" placeholder="facultatif" style="width:100px"></label>
+            <label title="Type de solution de la bibliothèque qui correspond : la demande peut alors être livrée en un clic.">Livraison en un clic
+              <select id="taType"></select></label>
+            <button class="patchbtn sm" id="taAjouter" type="button">Ajouter</button>
+          </div>
+          <p class="muted small" style="margin:0">L'ajout enregistre aussi les autres changements en cours. Une prestation ajoutée se
+            modifie ensuite dans la liste et se supprime avec son bouton ; celles d'origine se retirent de l'offre en les décochant.</p>
+        </details>
         <div class="patch-row" style="margin-top:10px;align-items:center">
           <button class="patchbtn sm" id="tarifsSauver" type="button">Enregistrer les tarifs</button>
           <button class="ghost sm" id="tarifsOrigine" type="button">Revenir aux prix d'origine</button>

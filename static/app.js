@@ -4473,7 +4473,10 @@ if ($("#pcCreer")) {
 const TARIFS_SECTIONS = { prestations: "Prestations", services: "Services (tous véhicules)", packs: "Packs",
   garanties: "Garanties", retours: "Retour du boîtier (en €)", packs_credits: "Packs de crédits (prix en € HT, crédits offerts)" };
 const TARIFS_CHAMPS = { prix: "prix", prix_siege: "ouverture au siège", prix_eur: "€ HT", bonus: "crédits offerts" };
-function afficherTarifs(lignes) {
+let TARIFS_AJOUT = { cibles: [], types: [], nom_max: 60, desc_max: 120 };
+
+function afficherTarifs(lignes, ajout) {
+  if (ajout) { TARIFS_AJOUT = ajout; majFormulaireAjout(); }
   let html = "", section = null, cat = null;
   for (const l of lignes) {
     if (l.section !== section) {
@@ -4484,45 +4487,113 @@ function afficherTarifs(lignes) {
     if (l.categorie && l.categorie !== cat) { cat = l.categorie; html += `<tr><td colspan="3" class="muted small tarifs-cat">${esc(cat)}</td></tr>`; }
     const champs = Object.entries(l.champs).map(([c, v]) => `<label class="tarifs-champ">${esc(TARIFS_CHAMPS[c] || c)}
       <input type="number" min="0" step="${c === "prix_eur" ? "0.01" : "1"}" data-champ="${c}" value="${v.valeur ?? ""}"
-        class="${v.valeur !== v.origine ? "modifie" : ""}" title="origine : ${esc(v.origine)}"></label>`).join("");
-    html += `<tr data-section="${l.section}" data-cle="${esc(l.cle)}">
-      <td>${l.masquable ? `<label class="nc-check"><input type="checkbox" class="tarifs-actif" ${l.masque ? "" : "checked"}> ${esc(l.nom)}</label>` : esc(l.nom)}</td>
+        data-origine="${v.origine ?? ""}" ${l.perso && c === "prix_siege" ? 'placeholder="—"' : ""}
+        class="${v.valeur !== v.origine ? "modifie" : ""}"
+        title="${l.perso ? (c === "prix_siege" ? "Vide : ouverture au siège non proposée" : "") : "origine : " + esc(v.origine)}"></label>`).join("");
+    // nom et description modifiables (prestations, services, packs, garanties, retours) ; les packs de crédits n'ont pas de nom
+    const textes = l.textes || [];
+    const nomModifie = !l.perso && l.nom !== l.nom_origine, descModifiee = !l.perso && "desc" in l && l.desc !== l.desc_origine;
+    const nom = textes.includes("nom")
+      ? `<input type="text" class="tarifs-nom ${nomModifie ? "modifie" : ""}" value="${esc(l.nom)}" maxlength="${TARIFS_AJOUT.nom_max}"
+           aria-label="Nom" title="${l.perso ? "Nom affiché au client" : "nom d'origine : " + esc(l.nom_origine)}">`
+      : esc(l.nom);
+    const desc = textes.includes("desc")
+      ? `<input type="text" class="tarifs-desc ${descModifiee ? "modifie" : ""}" value="${esc(l.desc)}" maxlength="${TARIFS_AJOUT.desc_max}"
+           aria-label="Description" placeholder="description (une ligne, sous le nom)" title="${l.perso ? "Description affichée sous le nom" : "description d'origine : " + esc(l.desc_origine)}">`
+      : "";
+    const coche = l.masquable ? `<input type="checkbox" class="tarifs-actif" ${l.masque ? "" : "checked"} title="Décoche pour retirer de l'offre">` : "";
+    const etat = [l.perso ? "ajoutée par l'atelier" + (l.type ? ` · livraison en un clic : ${esc(l.type)}` : "") : "",
+      !l.perso && Object.values(l.champs).some(v => v.valeur !== v.origine) ? "prix modifié" : "",
+      nomModifie || descModifiee ? "renommée" : "", l.masque ? "retirée de l'offre" : ""].filter(Boolean).join(" · ");
+    html += `<tr data-section="${l.section}" data-cle="${esc(l.cle)}"${l.perso ? ` data-perso="1" data-code="${esc(l.code)}" data-cible="${esc(l.cible)}" data-type="${esc(l.type)}"` : ""}>
+      <td><div class="tarifs-libelle">${coche}<div class="tarifs-textes">${nom}${desc}</div></div></td>
       <td class="tarifs-champs">${champs}</td>
-      <td class="muted small">${Object.values(l.champs).some(v => v.valeur !== v.origine) ? "modifié" : ""}${l.masque ? " · retirée" : ""}</td></tr>`;
+      <td class="muted small">${etat}${l.perso ? ` <button type="button" class="ghost sm tarifs-suppr" title="Supprime cette prestation de l'offre">Supprimer</button>` : ""}</td></tr>`;
   }
   $("#tarifsListe").innerHTML = html + (section ? "</tbody></table>" : "");
 }
+
+function majFormulaireAjout() {
+  if (!$("#taCible")) return;
+  const cible = $("#taCible").value, type = $("#taType").value;
+  $("#taCible").innerHTML = TARIFS_AJOUT.cibles.map(c => `<option value="${esc(c.code)}">${esc(c.nom)}</option>`).join("");
+  $("#taType").innerHTML = '<option value="">non — traitée à la main</option>'
+    + TARIFS_AJOUT.types.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  if (cible) $("#taCible").value = cible;
+  if (type) $("#taType").value = type;
+  $("#taNom").maxLength = TARIFS_AJOUT.nom_max; $("#taDesc").maxLength = TARIFS_AJOUT.desc_max;
+}
+
 async function loadTarifs() {
   if (!$("#tarifsListe")) return;
   try {
     const r = await fetch("/fs/tarifs");
     if (!r.ok) { $("#tarifsCard").classList.add("hidden"); return; }
-    afficherTarifs((await r.json()).lignes);
+    const d = await r.json();
+    afficherTarifs(d.lignes, d.ajout);
   } catch (e) { /* hors ligne */ }
 }
-async function enregistrerTarifs(origine) {
-  const tarifs = { masques: [] };
-  if (!origine) {
-    document.querySelectorAll("#tarifsListe tr[data-cle]").forEach(tr => {
-      const sec = tr.dataset.section, cle = tr.dataset.cle;
+
+// Ce qui est à l'écran : prix, noms, descriptions, retraits et prestations ajoutées.
+// origine = true : prix d'origine et tout dans l'offre ; les noms et les prestations ajoutées sont gardés.
+function tarifsSaisis(origine) {
+  const tarifs = { masques: [], ajouts: [] };
+  document.querySelectorAll("#tarifsListe tr[data-cle]").forEach(tr => {
+    const sec = tr.dataset.section, cle = tr.dataset.cle;
+    const nom = tr.querySelector(".tarifs-nom"), desc = tr.querySelector(".tarifs-desc");
+    if (tr.dataset.perso) {
+      const a = { code: tr.dataset.code, categorie: tr.dataset.cible, type: tr.dataset.type || "", nom: nom.value, desc: desc ? desc.value : "" };
+      tr.querySelectorAll("input[data-champ]").forEach(i => { a[i.dataset.champ] = i.value; });
+      tarifs.ajouts.push(a);
+    } else {
+      const e = {};
       tr.querySelectorAll("input[data-champ]").forEach(i => {
-        if (i.value === "") return;
-        ((tarifs[sec] = tarifs[sec] || {})[cle] = tarifs[sec][cle] || {})[i.dataset.champ] = i.value;
+        const v = origine ? i.dataset.origine : i.value;
+        if (v !== "" && v != null) e[i.dataset.champ] = v;
       });
-      const a = tr.querySelector(".tarifs-actif");
-      if (a && !a.checked) tarifs.masques.push(cle);
-    });
-  }
+      if (nom) e.nom = nom.value;
+      if (desc) e.desc = desc.value;
+      if (Object.keys(e).length) (tarifs[sec] = tarifs[sec] || {})[cle] = e;
+    }
+    const a = tr.querySelector(".tarifs-actif");
+    if (!origine && a && !a.checked) tarifs.masques.push(cle);
+  });
+  return tarifs;
+}
+
+async function enregistrerTarifs(tarifs, message) {
   try {
     const d = await postJSON("/fs/tarifs", { tarifs });
-    afficherTarifs(d.lignes);
-    $("#tarifsOut").innerHTML = '<span class="badge ok">enregistré</span> Appliqué aux nouvelles demandes.';
-  } catch (err) { $("#tarifsOut").textContent = err.message; }
+    afficherTarifs(d.lignes, d.ajout);
+    $("#tarifsOut").innerHTML = `<span class="badge ok">enregistré</span> ${esc(message || "Appliqué aux nouvelles demandes.")}`;
+    return true;
+  } catch (err) { $("#tarifsOut").textContent = err.message; return false; }
 }
+
 if ($("#tarifsCard")) {
-  $("#tarifsCard").addEventListener("toggle", () => { if ($("#tarifsCard").open) loadTarifs(); });
-  $("#tarifsSauver").onclick = () => enregistrerTarifs(false);
-  $("#tarifsOrigine").onclick = () => { if (confirm("Remettre tous les prix d'origine et toutes les prestations dans l'offre ?")) enregistrerTarifs(true); };
+  $("#tarifsCard").addEventListener("toggle", e => { if (e.target === $("#tarifsCard") && $("#tarifsCard").open) loadTarifs(); });
+  $("#tarifsSauver").onclick = () => enregistrerTarifs(tarifsSaisis(false));
+  $("#tarifsOrigine").onclick = () => {
+    if (confirm("Remettre tous les prix d'origine et toutes les prestations dans l'offre ?\nLes noms modifiés et les prestations ajoutées sont conservés."))
+      enregistrerTarifs(tarifsSaisis(true), "Prix d'origine rétablis.");
+  };
+  $("#taAjouter").onclick = async () => {
+    const nom = $("#taNom").value.trim();
+    if (nom.length < 2) { $("#tarifsOut").textContent = "Donne un nom à la prestation."; $("#taNom").focus(); return; }
+    if ($("#taPrix").value === "") { $("#tarifsOut").textContent = "Indique le prix en crédits."; $("#taPrix").focus(); return; }
+    const tarifs = tarifsSaisis(false);
+    tarifs.ajouts.push({ categorie: $("#taCible").value, nom, desc: $("#taDesc").value, prix: $("#taPrix").value,
+      prix_siege: $("#taSiege").value, type: $("#taType").value });
+    if (await enregistrerTarifs(tarifs, `« ${nom} » ajoutée : elle est proposée dès maintenant aux clients.`))
+      for (const id of ["taNom", "taDesc", "taPrix", "taSiege", "taType"]) $("#" + id).value = "";
+  };
+  $("#tarifsListe").addEventListener("click", e => {
+    if (!e.target.classList.contains("tarifs-suppr")) return;
+    const tr = e.target.closest("tr"), nom = tr.querySelector(".tarifs-nom").value;
+    if (!confirm(`Supprimer la prestation « ${nom} » ?\nLes demandes déjà passées la gardent sur leur récapitulatif.`)) return;
+    tr.remove();
+    enregistrerTarifs(tarifsSaisis(false), `« ${nom} » supprimée.`);
+  });
 }
 
 /* ===== Passerelle PC atelier — côté PC : onglet « En ligne » ===== */
