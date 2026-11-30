@@ -784,19 +784,34 @@ def restore_backup(db_path=DEFAULT_DB, name=""):
     return import_db_file(db_path, src)
 
 
+def retirer_journaux(path):
+    """Efface les journaux SQLite (-wal, -shm) laissés à côté d'un fichier .db qu'on vient de lire ou de supprimer."""
+    for s in ("-wal", "-shm"):
+        try:
+            os.remove(path + s)
+        except OSError:
+            pass
+
+
 def _looks_like_carto_db(path):
+    # Une base en mode WAL ouverte en lecture seule crée ses fichiers -wal / -shm et ne peut pas les
+    # retirer en fermant : on les efface nous-mêmes, sauf s'ils existaient déjà (base en cours d'usage).
+    deja = [s for s in ("-wal", "-shm") if os.path.exists(path + s)]
+    conn = None
     try:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
         names = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         if "solutions" not in names:
-            conn.close()
             return False, "Pas une base Carto Matcher (table solutions absente)."
-        n = conn.execute("SELECT COUNT(*) FROM solutions").fetchone()[0]
-        conn.close()
-        return True, n
+        return True, conn.execute("SELECT COUNT(*) FROM solutions").fetchone()[0]
     except sqlite3.Error as e:
         return False, f"Fichier SQLite illisible ({e})."
+    finally:
+        if conn is not None:
+            conn.close()
+        if not deja:
+            retirer_journaux(path)
 
 
 def import_db_file(db_path, src_path):

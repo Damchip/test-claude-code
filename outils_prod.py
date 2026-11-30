@@ -5,6 +5,7 @@ Outils de mise en production (hébergeur type O2switch, cPanel → Terminal ou t
                                      (obligatoire avant la première connexion en ligne)
     python outils_prod.py taches     tâches planifiées : sauvegarde du jour, sauvegarde externe,
                                      relances, alerte e-mail si problème — à lancer toutes les heures (cron)
+    python outils_prod.py cron       affiche la ligne exacte à coller dans cPanel → Tâches Cron
     python outils_prod.py sante      affiche l'état du service
     python outils_prod.py verifier   vérifie l'installation (dossiers, droits, réglages)
     python outils_prod.py droits     corrige les droits des fichiers (erreur « Passenger error #2 … Permission denied »)
@@ -12,6 +13,7 @@ Outils de mise en production (hébergeur type O2switch, cPanel → Terminal ou t
 Les variables d'environnement sont les mêmes que pour les applications (CARTO_DB,
 CARTO_PUBLIC_URL…) : dans une tâche cron, précise-les sur la ligne de commande si tu les as changées.
 """
+import datetime as dt
 import getpass
 import os
 import sys
@@ -53,9 +55,32 @@ def cmd_taches():
     import taches
     app = _portail()
     r = taches.executer(app)
-    print("Tâches :", ", ".join(r["fait"]) or "rien à faire")
+    # daté : la sortie est gardée dans data/taches.log par la tâche cron
+    print(f"{dt.datetime.now():%Y-%m-%d %H:%M} Tâches :", ", ".join(r["fait"]) or "rien à faire")
     for p in r["sante"]["problemes"]:
         print("  ⚠", p)
+    return 0
+
+
+def ligne_cron(racine=None, prefixe=None, executable=None):
+    """La commande à planifier toutes les heures, avec les vrais chemins de cette installation."""
+    racine = racine or os.path.dirname(os.path.abspath(__file__))
+    prefixe = prefixe or sys.prefix
+    python = os.path.join(prefixe, "bin", "python")
+    if not os.path.isfile(python):
+        python = executable or sys.executable
+    return f"cd {racine} && {python} outils_prod.py taches >> data/taches.log 2>&1"
+
+
+def cmd_cron():
+    if sys.prefix == getattr(sys, "base_prefix", sys.prefix):
+        print("⚠ Lance cette commande dans l'environnement Python de l'application « Espace client »")
+        print("  (cPanel → Setup Python App → commande « source … activate » affichée en haut de sa page),")
+        print("  sinon le chemin de Python ci-dessous ne sera pas le bon.\n")
+    print("cPanel → Tâches Cron → réglage commun « Une fois par heure » → commande :\n")
+    print("  " + ligne_cron())
+    print("\nLe résultat de chaque passage est gardé dans data/taches.log. Vérifie tout de suite avec :")
+    print("  python outils_prod.py taches && python outils_prod.py sante")
     return 0
 
 
@@ -63,7 +88,8 @@ def cmd_sante():
     import mailer
     import sante
     app = _portail()
-    s = sante.verifier(app.config["FS_DB"], app.config["FS_DATA_DIR"], mailer.lire_config(app.config["FS_CONFIG"]))
+    s = sante.verifier(app.config["FS_DB"], app.config["FS_DATA_DIR"], mailer.lire_config(app.config["FS_CONFIG"]),
+                       prod=True)
     print("État :", "OK" if s["ok"] else "PROBLÈMES")
     for p in s["problemes"]:
         print("  ⚠", p)
@@ -90,9 +116,26 @@ def cmd_verifier():
                         ("Sauvegarde externe", bool((cfg.get("sauvegarde_externe") or {}).get("mode")))):
         print(f"{'✓' if cond else '·'} {texte}{'' if cond else ' — à configurer'}")
     import equipe
+    import sante
+    import taches
     equipe.init_db(c["FS_DB"])
     admin = equipe.existe(c["FS_DB"])
     print(f"{'✓' if admin else '✗'} Compte administrateur de l'outil atelier" + ("" if admin else " — python outils_prod.py admin"))
+    der = taches.derniere_execution(c["FS_DATA_DIR"])
+    print(f"{'✓' if der else '✗'} Tâches planifiées : " + (f"dernière exécution le {der}" if der
+          else "jamais exécutées — python outils_prod.py cron donne la ligne à planifier"))
+    public = (c.get("FS_PUBLIC_URL") or cfg.get("public_url") or "").strip().rstrip("/")
+    if public:
+        r = sante.controler_adresse_publique(public)
+        signe = {"ok": "✓", "autre": "✗"}.get(r["etat"], "·")
+        print(f"{signe} {public} : " + {"ok": "affiche bien l'espace client",
+                                        "autre": "N'AFFICHE PAS l'espace client",
+                                        "injoignable": "injoignable depuis le serveur",
+                                        "inconnu": "réponse non reconnue"}[r["etat"]] + f" ({r['detail']})")
+        if r["etat"] == "autre":
+            print("  Setup Python App : l'application de ce sous-domaine doit avoir pour racine le dossier du logiciel")
+            print("  et pour fichier de démarrage wsgi_portail.py (voir DEPLOIEMENT_O2SWITCH.md, Dépannage).")
+            ok = False
     return 0 if ok and admin else 1
 
 
@@ -123,7 +166,8 @@ def cmd_droits():
     return 0
 
 
-COMMANDES = {"admin": cmd_admin, "taches": cmd_taches, "sante": cmd_sante, "verifier": cmd_verifier, "droits": cmd_droits}
+COMMANDES = {"admin": cmd_admin, "taches": cmd_taches, "cron": cmd_cron, "sante": cmd_sante, "verifier": cmd_verifier,
+             "droits": cmd_droits}
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in COMMANDES:

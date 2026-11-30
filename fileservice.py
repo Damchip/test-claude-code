@@ -1006,6 +1006,11 @@ def executer_relances(app, base_url=""):
         cfg = mailer.lire_config(app.config["FS_CONFIG"])
         base = (app.config.get("FS_PUBLIC_URL") or cfg.get("public_url") or base_url or "").rstrip("/")
         nom = cfg.get("shop_name") or "E85-FRANCE"
+        # Sans adresse publique (tâche cron de l'hébergeur : pas de requête pour la deviner) les liens seraient
+        # « /credits » tout court ; sans e-mail réglé rien ne partirait. Dans les deux cas on n'envoie rien et
+        # on ne note rien : les relances partiront au premier passage une fois les réglages faits.
+        if not base or not mailer.configure(cfg.get("smtp") or {}):
+            return []
 
         def envoyer(a, sujet, texte):
             mailer.envoyer(cfg.get("smtp") or {}, a, sujet, texte, nom_expediteur=nom,

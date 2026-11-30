@@ -495,3 +495,8 @@ table.tarifs td:last-child{width:12%}
 #impCompletEtat .imp-track{display:block}
 .sol-plus{display:flex;align-items:center;gap:12px;justify-content:center;margin:14px 0 24px}
 .patch-sol-pick.hidden{display:none}
+/* Bandeau « service en ligne » (v1.69.1) : problème du fileservice visible sur tous les onglets */
+.sante-bandeau{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #7a2c2c;border-radius:0;
+  background:#3a1616;color:#ffd7d7;padding:9px 22px;font:inherit;font-size:13px;line-height:1.4;cursor:pointer}
+.sante-bandeau:hover{background:#4a1b1b}
+.sante-bandeau.hidden{display:none}

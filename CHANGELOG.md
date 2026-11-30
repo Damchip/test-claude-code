@@ -3,6 +3,26 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.69.1
+**Remise en état de l'installation en ligne** (constats faits sur les données du serveur au 30/11)
+- **Tâches planifiées absentes : ça se voit enfin.** En ligne, si la tâche cron de l'hébergeur ne tourne pas (jamais
+  lancée, ou arrêtée depuis plus de 3 h), l'outil atelier affiche un **bandeau rouge sur tous les onglets** et
+  « État du service » le dit en clair : sans elle il n'y a ni sauvegarde quotidienne, ni relance, ni alerte.
+- **`python outils_prod.py cron`** affiche la ligne exacte à coller dans cPanel → Tâches Cron (vrais chemins du compte
+  et de l'environnement Python). Le résultat de chaque passage est gardé dans `data/taches.log`.
+- **Adresse publique contrôlée** : les tâches planifiées vérifient chaque heure que l'adresse publique affiche bien
+  l'espace client. Si c'est l'outil atelier qui répond (application Python du sous-domaine mal réglée), c'est un
+  problème signalé (bandeau, État du service, e-mail d'alerte). `python outils_prod.py verifier` fait le même contrôle
+  tout de suite. Adresse à renseigner dans Clients → E-mails.
+- **PC atelier silencieux** : après 4 jours sans connexion du PC, « État du service » rappelle de quand date la
+  bibliothèque en ligne.
+- **Relances** : sans adresse publique ou sans e-mail réglé, elles ne partent plus avec un lien « /credits » inutilisable
+  et ne sont plus notées comme faites ; elles partiront au premier passage une fois les réglages enregistrés.
+
+**Correction**
+- Chaque envoi de la bibliothèque par le PC laissait deux fichiers `solutions-passerelle-….db-wal / -shm` dans `data/`
+  du serveur. Ils ne sont plus créés ; les restes sont effacés au prochain envoi ou au prochain passage des tâches.
+
 ## v1.69.0
 **Détection : engins de TP** (vérifiée sur de vrais fichiers Liebherr R914 et Yanmar SV100)
 - Un nom de fichier qui cite deux modèles (« …EDC17CV54…BOSCH_EDC17CV52… ») : le modèle lu dans le fichier fait foi

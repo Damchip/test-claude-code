@@ -4078,6 +4078,19 @@ function notifier(titre, texte) {
   }
 }
 
+// Bandeau « service en ligne » : visible sur tous les onglets tant qu'un problème n'est pas réglé
+function majBandeauSante(problemes) {
+  const el = $("#santeBandeau");
+  if (!el) return;
+  el.classList.toggle("hidden", !problemes.length);
+  if (!problemes.length) return;
+  // première phrase du premier problème : le détail (et les autres) est dans État du service, ouvert au clic
+  const autres = problemes.length - 1;
+  el.textContent = `⚠ Service en ligne — ${problemes[0].split(". ")[0].replace(/\.$/, "")}`
+    + (autres ? ` · et ${autres} autre${autres > 1 ? "s" : ""} problème${autres > 1 ? "s" : ""}` : "") + " — voir État du service";
+  el.onclick = () => { showView("fs"); const c = $("#fsSanteCard"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); };
+}
+
 async function surveiller() {
   let a;
   try { a = await (await fetch("/fs/alertes")).json(); } catch (e) { return; }
@@ -4088,6 +4101,7 @@ async function surveiller() {
   el.textContent = nFs; el.classList.toggle("hidden", !nFs);
   const ec = $("#clientsCount");
   ec.textContent = a.inscriptions; ec.classList.toggle("hidden", !a.inscriptions);
+  majBandeauSante(a.sante_problemes || []);
   if (alerteEtat && a.mails_echecs > (alerteEtat.mails_echecs || 0)) {
     notifier("Fileservice : e-mail non envoyé", "Un e-mail aux clients n'est pas parti : voir Fileservice → État du service.");
     if (!$("#view-fs").classList.contains("hidden")) loadFsSante();

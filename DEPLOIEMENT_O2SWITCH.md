@@ -98,11 +98,24 @@ Dans l'outil atelier :
 
 Chez un hébergeur, le portail ne tourne pas en continu : ce sont des **tâches cron** qui font les sauvegardes, les relances et les alertes.
 
-cPanel → **Tâches Cron** → *Ajouter une tâche* → réglage commun **« Une fois par heure »** → commande (remplacez `VOTRE_COMPTE` et la version de Python par ceux affichés dans *Setup Python App*) :
+Dans **Terminal**, entrez dans l'environnement de l'application « Espace client » (commande copiée en haut de sa page
+dans *Setup Python App*), puis demandez la ligne à planifier — elle est écrite avec les vrais chemins de votre compte :
 
 ```
-cd /home/VOTRE_COMPTE/carto_matcher && /home/VOTRE_COMPTE/virtualenv/carto_matcher/3.11/bin/python outils_prod.py taches > /dev/null 2>&1
+cd ~/carto_matcher
+python outils_prod.py cron
 ```
+
+cPanel → **Tâches Cron** → *Ajouter une tâche* → réglage commun **« Une fois par heure »** → collez la commande affichée.
+Elle ressemble à ceci :
+
+```
+cd /home/VOTRE_COMPTE/carto_matcher && /home/VOTRE_COMPTE/virtualenv/carto_matcher/3.11/bin/python outils_prod.py taches >> data/taches.log 2>&1
+```
+
+Vérifiez tout de suite : `python outils_prod.py taches` puis `python outils_prod.py sante`. Une heure plus tard,
+`data/taches.log` doit contenir une ligne datée. Tant que cette tâche ne tourne pas, l'outil atelier affiche un bandeau
+rouge « Tâches planifiées jamais exécutées ».
 
 Chaque heure : sauvegarde du jour (30 gardées), sauvegarde externe quotidienne, relances clients, et **e-mail à l'atelier** dès qu'un problème apparaît (sauvegarde en échec, e-mails qui ne partent plus, disque presque plein…). L'état est visible dans **Fileservice → État du service**.
 
@@ -111,6 +124,8 @@ Chaque heure : sauvegarde du jour (30 gardées), sauvegarde externe quotidienne,
 Si le serveur tombe, il ne peut pas vous prévenir lui-même. Créez un compte gratuit sur [UptimeRobot](https://uptimerobot.com) → *Add New Monitor* → type **HTTP(s)** → adresse `https://fichiers.e85-france.fr/sante` → toutes les 5 minutes → alerte par e-mail (ou SMS / application mobile).
 
 La page `/sante` répond 200 quand tout fonctionne et 503 si la base ne répond plus ; elle ne donne aucun détail.
+Ouvrez-la une fois vous-même : vous devez lire `{"ok":true,"version":"…"}`. Toute autre réponse (page de connexion,
+« Session expirée ») signifie que ce sous-domaine n'affiche pas l'espace client — voir *Dépannage*.
 
 ## 10. Application mobile et notifications (clients)
 
@@ -178,6 +193,21 @@ le dossier `data/` n'est jamais dans l'archive), puis *Restart* des deux applica
 - En local, rien ne change : `python portal.py` et `python app.py` fonctionnent comme avant (le portail lance lui-même les tâches toutes les heures).
 
 ## Dépannage
+
+**`https://fichiers…` affiche « Connexion — Carto Matcher · Compte atelier » au lieu de l'espace client** (et
+`https://fichiers…/sante` répond « Session expirée ») : ce sous-domaine sert l'outil atelier. Les clients ne peuvent
+ni s'inscrire ni se connecter. Dans cPanel → **Setup Python App**, il doit y avoir **deux** applications :
+
+| Application URL | Application root | Startup file |
+|---|---|---|
+| `fichiers.…` | `carto_matcher` | `wsgi_portail.py` |
+| `atelier.…` | `carto_matcher/deploy/atelier` | `wsgi_atelier.py` |
+
+Corrigez celle de `fichiers.…` (*Edit* → racine et fichier de démarrage ci-dessus → *Save* → *Restart*). Si elle a la
+bonne racine mais affiche toujours l'outil atelier, les deux sous-domaines partagent sans doute le même dossier
+(cPanel → **Domaines** : chaque sous-domaine doit avoir sa propre « racine du document ») : c'est le fichier `.htaccess`
+de ce dossier qui dit quelle application lancer, et la dernière enregistrée a écrasé l'autre. Donnez un dossier distinct
+à chaque sous-domaine, puis ré-enregistrez les deux applications. Contrôle : `python outils_prod.py verifier`.
 
 **La page affiche « It works! Python v3.11 »** : c'est l'application d'exemple que cPanel crée quand le fichier de démarrage
 n'existe pas encore au moment de l'enregistrement — il a écrit son exemple dans `wsgi_portail.py` / `wsgi_atelier.py`.

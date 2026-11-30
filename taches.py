@@ -14,6 +14,7 @@ import time
 import comptes
 import mailer
 import mise_a_jour
+import passerelle
 import sante
 import sauvegarde_externe
 
@@ -38,8 +39,10 @@ def _ecrire(data_dir, etat):
         pass
 
 
-def executer(app, base_url="", maintenant=None, journal=print):
-    """Lance ce qui est dû. `app` : l'application du portail (sa config donne les chemins)."""
+def executer(app, base_url="", maintenant=None, journal=print, controleur=None):
+    """Lance ce qui est dû. `app` : l'application du portail (sa config donne les chemins).
+    `controleur` : fonction de contrôle de l'adresse publique (tests) — par défaut une vraie requête."""
+    controleur = controleur or sante.controler_adresse_publique
     import fileservice   # import tardif : fileservice importe Flask et les modèles
     now = maintenant or time.time()
     c = app.config
@@ -80,8 +83,25 @@ def executer(app, base_url="", maintenant=None, journal=print):
     if r:
         fait.append("mise à jour : " + r)
 
+    # restes de bases temporaires de la passerelle (envoi interrompu, versions ≤ 1.69.0)
+    try:
+        n = passerelle.purger_bases_temporaires(data_dir, now)
+        if n:
+            fait.append(f"{n} fichier(s) temporaire(s) effacé(s)")
+    except Exception as e:
+        journal(f"  ⚠ Nettoyage des fichiers temporaires impossible : {e}")
+
+    # l'adresse publique affiche-t-elle bien l'espace client ? (un sous-domaine mal réglé sert autre chose)
+    public = (c.get("FS_PUBLIC_URL") or cfg.get("public_url") or "").strip().rstrip("/")
+    if public.startswith(("https://", "http://")):
+        etat["adresse_publique"] = dict(controleur(public), url=public,
+                                        date=f"{dt.datetime.fromtimestamp(now):%Y-%m-%d %H:%M:%S}")
+        _ecrire(data_dir, etat)   # lu par sante.verifier juste après
+    else:
+        etat.pop("adresse_publique", None)
+
     # alerte e-mail à l'atelier : quand la liste des problèmes change, puis rappel une fois par jour
-    s = sante.verifier(db_path, data_dir, cfg)
+    s = sante.verifier(db_path, data_dir, dict(cfg, public_url=public) if public else cfg, taches_en_cours=True)
     signature = " | ".join(s["problemes"])
     atelier = (cfg.get("smtp") or {}).get("atelier")
     if s["problemes"] and atelier and (signature != etat.get("alerte_signature")

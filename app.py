@@ -50,7 +50,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.69.0"
+APP_VERSION = "1.69.1"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -1226,7 +1226,7 @@ def passerelle_etat():
 @app.route("/passerelle/v1/base", methods=["POST"])
 def passerelle_base():
     """Le PC envoie sa base de solutions (gzip), sans aucun fichier : elle remplace celle de l'outil en ligne."""
-    tmp = os.path.join(DATA_DIR, f"solutions-passerelle-{secrets.token_hex(6)}.db")
+    tmp = os.path.join(DATA_DIR, f"{passerelle.PREFIXE_BASE_TMP}{secrets.token_hex(6)}.db")
     try:
         empreinte = passerelle.recevoir_base(request.stream, tmp)
         if empreinte != request.headers.get("X-Empreinte", empreinte):
@@ -1241,6 +1241,8 @@ def passerelle_base():
             os.remove(tmp)
         except OSError:
             pass
+        db.retirer_journaux(tmp)
+        passerelle.purger_bases_temporaires(DATA_DIR)   # restes des versions ≤ 1.69.0 et des envois interrompus
     passerelle.noter_base(DATA_DIR, empreinte, out["count"], g.passerelle["nom"])
     equipe.noter(FS_DB, f"PC · {g.passerelle['nom']}", "Bibliothèque synchronisée (PC atelier)", "", f"{out['count']} fiches")
     return jsonify({"ok": True, "fiches": out["count"]})
@@ -1884,7 +1886,9 @@ def fs_demandes():
 @app.route("/fs/alertes")
 def fs_alertes():
     _fs_init()
-    return jsonify(demandes.alertes(FS_DB) | {"mails_echecs": len(mailer.echecs(DATA_DIR))})
+    # en ligne, les problèmes du service (tâches arrêtées, sauvegarde en retard…) s'affichent en bandeau sur tous les onglets
+    problemes = sante.verifier(FS_DB, DATA_DIR, load_portal_config())["problemes"] if PROD else []
+    return jsonify(demandes.alertes(FS_DB) | {"mails_echecs": len(mailer.echecs(DATA_DIR)), "sante_problemes": problemes})
 
 
 @app.route("/fs/demandes/<int:did>")

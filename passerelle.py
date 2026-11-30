@@ -279,6 +279,32 @@ def recevoir_base(flux, dest_tmp):
     return h.hexdigest()
 
 
+PREFIXE_BASE_TMP = "solutions-passerelle-"   # base reçue du PC, le temps de la vérifier (data/)
+BASE_TMP_MAX = 3600                          # secondes : au-delà, un reste est un envoi interrompu
+
+
+def purger_bases_temporaires(data_dir, maintenant=None):
+    """Efface les bases temporaires oubliées dans data/ (envoi interrompu, journaux -wal / -shm laissés par
+    les versions ≤ 1.69.0). Renvoie le nombre de fichiers effacés. Ne touche jamais solutions.db ni backups/."""
+    now = maintenant or time.time()
+    n = 0
+    try:
+        noms = os.listdir(data_dir)
+    except OSError:
+        return 0
+    for f in noms:
+        if not f.startswith(PREFIXE_BASE_TMP) or not f.endswith((".db", ".db-wal", ".db-shm")):
+            continue
+        p = os.path.join(data_dir, f)
+        try:
+            if os.path.isfile(p) and os.path.getmtime(p) < now - BASE_TMP_MAX:
+                os.remove(p)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
 def noter_base(data_dir, empreinte, fiches, poste):
     with open(_etat_base_chemin(data_dir), "w", encoding="utf-8") as fh:
         json.dump({"empreinte": empreinte, "fiches": fiches, "poste": poste, "date": _now()}, fh)
