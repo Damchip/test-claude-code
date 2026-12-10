@@ -51,7 +51,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.76.0"
+APP_VERSION = "1.76.1"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -265,7 +265,12 @@ def _journaliser(resp):
             detail = f"{r.get('cellules')} cellule(s) · {r.get('cartes')} carte(s) · checksum {(r.get('checksum') or {}).get('statut')}"
         if ep == "damos_reporter":
             r = resp.get_json(silent=True) or {}
-            detail = f"{r.get('cartes')} carte(s) · {r.get('cellules')} cellule(s) · façon « {b.get('mode') or 'ecart'} »"
+            facons = r.get("facons") or {}
+            detail = f"{r.get('cartes')} carte(s) · {r.get('cellules')} cellule(s) · " + (
+                f"façon « {next(iter(facons))} »" if len(facons) == 1
+                else "façons " + ", ".join(f"« {k} » ×{n}" for k, n in sorted(facons.items())))
+            if r.get("relues"):
+                detail += f" · {r['relues']} relue(s) sur les axes du fichier"
         if ep == "damos_reglage":
             detail = "autorisés" if (resp.get_json(silent=True) or {}).get("autorise") else "interdits"
         qui = g.tech["nom"] if getattr(g, "tech", None) else (f"PC · {g.passerelle['nom']}" if getattr(g, "passerelle", None) else "")
@@ -3293,7 +3298,7 @@ def damos_reporter(ident):
     b = request.get_json(silent=True) or {}
     sha = request.args.get("cible") or ""
     try:
-        fait = damos_bib.reporter(DATA_DIR, ident, sha, b.get("ori") or "", b.get("mod") or "", b.get("cartes"), b.get("mode") or "ecart")
+        fait = damos_bib.reporter(DATA_DIR, ident, sha, b.get("ori") or "", b.get("mod") or "", b.get("cartes"), b.get("mode") or damos_bib.MODE_PROPOSE, b.get("modes"))
         return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "modifs": _damos_modifs(ident, sha)} | fait)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400

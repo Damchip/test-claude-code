@@ -3,6 +3,21 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.76.1
+**Onglet Damos, report d'un travail : le pourcentage quand la carte diffère**
+- Une carte qui **diffère** de l'ORI du travail reçoit désormais le **pourcentage** du travail appliqué à tes valeurs,
+  et non la valeur du MOD ni son écart. Là où une cellule part de la même valeur, elle prend la valeur du MOD, exacte.
+- **Façon choisie carte par carte** (dernière colonne du plan) : pourcentage, écart ou valeur du MOD. Le plan affiche
+  le pourcentage du travail à côté de l'écart.
+- **Cartes autour de zéro** (corrections, valeurs nulles ou de part et d'autre de zéro) : un pourcentage n'y a pas de
+  sens, l'écart est proposé à la place. En pourcentage, une cellule qui part de zéro dans le travail passe en écart,
+  et le nombre de ces cellules est indiqué.
+- **Axes différents** entre les deux logiciels : le pourcentage (ou l'écart) du travail est relu aux points des axes
+  de ton fichier, par interpolation — une cellule reçoit le changement du point de fonctionnement qu'elle représente.
+  Si un axe est illisible ou non croissant, le report reste cellule à cellule et c'est indiqué.
+- Nouveau cas signalé : le MOD du travail change aussi les **axes** de la carte (ils ne sont pas reportés).
+- Restent non cochées d'office : toutes les cartes qui ne sont pas identiques à l'ORI du travail.
+
 ## v1.76.0
 **Onglet Damos : reporter un travail existant (ORI + MOD) sur un fichier d'une autre version du logiciel**
 - *Reporter un travail existant* : choisis l'ORI et le MOD d'un autre véhicule ; l'outil liste les cartes nommées que

@@ -4880,38 +4880,56 @@ function dmComparaison() {
 /* ----- Reporter un travail existant (ORI + MOD d'un autre fichier) sur le fichier à modifier ----- */
 const DM_ETATS_REPORT = {
   identique: ["ok", "identique à l'ORI du travail", "La carte de ton fichier est la même que dans l'ORI du travail : le report est exact."],
-  differente: ["warn", "diffère déjà de l'ORI du travail", "Autre version du logiciel : la carte n'a pas les mêmes valeurs de départ. Report possible, à relire."],
+  differente: ["warn", "diffère déjà de l'ORI du travail", "Autre version du logiciel : la carte n'a pas les mêmes valeurs de départ. Le pourcentage du travail est appliqué à tes valeurs ; à relire."],
   axes: ["danger", "axes différents", "Les axes de cette carte n'ont pas les mêmes points dans les deux logiciels : une même cellule ne correspond plus au même point de fonctionnement."],
+  axes_travail: ["danger", "le travail change les axes", "Le MOD du travail change aussi les axes de cette carte. Ils ne sont pas reportés, et un report cellule à cellule ne correspond plus aux mêmes points de fonctionnement."],
   deduite: ["", "position à vérifier", "La position de cette carte dans ton fichier n'est pas prouvée : vérifie-la avant de reporter."],
   introuvable: ["danger", "introuvable dans ton fichier", "Carte non retrouvée dans ton fichier : rien ne peut y être reporté."],
 };
+const DM_FACONS_REPORT = [["pct", "Pourcentage", "+10 % dans le travail = +10 % sur ta valeur"], ["ecart", "Écart", "+2 dans le travail = +2 sur ta valeur"], ["valeur", "Valeur du MOD", "la cellule prend la valeur du MOD"]];
+
+/* La façon de reporter une carte du plan : rien à choisir quand le report est exact (mêmes valeurs de départ). */
+function dmFaconReport(x) {
+  if (x.etat === "introuvable") return "—";
+  if (!x.relu && !x.touchees_differentes) return `<span class="muted small" title="Les cellules à changer partent de la même valeur que dans l'ORI du travail : elles prennent la valeur du MOD.">exact</span>`;
+  return `<select class="dm-rep-facon" data-i="${x.i}" data-propose="${x.facon}">` + DM_FACONS_REPORT.map(f =>
+    `<option value="${f[0]}" title="${f[2]}" ${f[0] === x.facon ? "selected" : ""}>${f[1]}${x.relu ? (f[0] === "valeur" ? ", cellule à cellule" : ", relu sur tes axes") : ""}</option>`).join("") + "</select>"
+    + (x.facon === "ecart" ? `<div class="muted small" title="Un pourcentage n'a pas de sens quand une valeur part de zéro, ou quand les valeurs sont de part et d'autre de zéro (cartes de correction).">valeurs autour de zéro : écart proposé</div>` : "");
+}
 
 function dmPlanReport() {
   const d = DM.report, el = $("#dm_rep_plan");
   if (!d) { el.innerHTML = ""; return; }
   const n = d.cartes.length, signe = v => v == null ? "—" : (v > 0 ? "+" : "") + (+v.toFixed(4));
+  const pct = v => (v > 0 ? "+" : "") + (+v.toFixed(Math.abs(v) < 10 ? 1 : 0)) + " %";
+  const pcts = x => pct(x.pct_min) === pct(x.pct_max) ? pct(x.pct_min) : `de ${pct(x.pct_min)} à ${pct(x.pct_max)}`;
   if (!n) { el.innerHTML = `<div class="muted small">Entre ${esc(d.ori.nom)} et ${esc(d.mod.nom)}, aucune carte de ce Damos ne diffère${d.hors_cartes ? ` (mais ${d.hors_cartes} octets diffèrent hors des cartes retrouvées)` : ""}.</div>`; return; }
   el.innerHTML = `<div class="dm-rep-tete">Entre <b>${esc(d.ori.nom)}</b> et <b>${esc(d.mod.nom)}</b>, <b>${n} carte${n > 1 ? "s" : ""}</b> de ce Damos ${n > 1 ? "changent" : "change"}.
       ${d.hors_cartes ? `<span class="muted small">${d.hors_cartes} octets changent aussi hors des cartes retrouvées (checksums, zones non décrites) : ils ne sont pas reportés.</span>` : ""}
       ${d.non_comparees ? `<span class="muted small">${d.non_comparees} cartes non retrouvées dans l'ORI du travail n'ont pas pu être comparées.</span>` : ""}</div>
-    <table class="dm-table dm-rep-table"><thead><tr><th></th><th>Carte</th><th>Description</th><th>Cellules changées</th><th>Écart dans le travail</th><th>Dans ton fichier</th></tr></thead><tbody>`
+    <table class="dm-table dm-rep-table"><thead><tr><th></th><th>Carte</th><th>Description</th><th>Cellules changées</th><th>Dans le travail</th><th>Dans ton fichier</th><th>Façon de reporter</th></tr></thead><tbody>`
     + d.cartes.map(x => {
       const l = DM.lignes[x.i] || [], e = DM_ETATS_REPORT[x.etat];
-      const precision = x.etat === "differente" || x.etat === "axes" ? ` <span class="muted small">${x.touchees_differentes ? `${x.touchees_differentes} des cellules à changer n'ont pas la même valeur de départ` : "mais les cellules à changer ont la même valeur de départ"}</span>` : "";
+      let precision = "";
+      if (x.etat === "axes") precision = x.relu ? "le pourcentage ou l'écart du travail est relu aux points de tes axes" : "axes illisibles ou non croissants : report cellule à cellule";
+      else if (x.etat !== "identique" && x.etat !== "introuvable") precision = x.touchees_differentes ? `${x.touchees_differentes} des cellules à changer n'ont pas la même valeur de départ` : (x.differentes_de_la_source ? "mais les cellules à changer ont la même valeur de départ" : "");
       return `<tr><td><input type="checkbox" class="dm-rep-coche" value="${x.i}" ${x.coche ? "checked" : ""} ${x.etat === "introuvable" ? "disabled" : ""}></td>
         <td class="dm-nom"><a href="#" data-ouvrir-carte="${x.i}">${esc(l[DM_C.nom] || "")}</a></td><td>${esc(l[DM_C.desc] || "")}</td>
-        <td>${x.cellules} / ${x.total}</td><td class="dm-adr">${x.ecart_min === x.ecart_max ? signe(x.ecart_min) : `de ${signe(x.ecart_min)} à ${signe(x.ecart_max)}`} ${esc(l[DM_C.unite] || "")}</td>
-        <td><span class="badge ${e[0]}" title="${e[2]}">${e[1]}</span>${precision}</td></tr>`;
+        <td>${x.cellules} / ${x.total}</td><td class="dm-adr">${x.ecart_min === x.ecart_max ? signe(x.ecart_min) : `de ${signe(x.ecart_min)} à ${signe(x.ecart_max)}`} ${esc(l[DM_C.unite] || "")}
+          ${x.pct_min == null ? "" : `<div class="muted small">${pcts(x)}</div>`}</td>
+        <td><span class="badge ${e[0]}" title="${e[2]}">${e[1]}</span>${precision ? ` <span class="muted small">${precision}</span>` : ""}</td>
+        <td>${dmFaconReport(x)}</td></tr>`;
     }).join("") + `</tbody></table>
     <div class="patch-row dm-rep-actions">
-      <label>Façon de reporter <select id="dm_rep_mode">
-        <option value="ecart">Même écart (+2 dans le travail = +2 ici)</option>
-        <option value="pct">Même pourcentage (+10 % dans le travail = +10 % ici)</option>
-        <option value="valeur">Valeur du MOD (la cellule prend la valeur du MOD)</option></select></label>
+      <label>Cartes qui diffèrent : reporter <select id="dm_rep_mode">
+        <option value="auto">la façon proposée (le pourcentage ; l'écart autour de zéro)</option>
+        <option value="pct">le même pourcentage (+10 % dans le travail = +10 % ici)</option>
+        <option value="ecart">le même écart (+2 dans le travail = +2 ici)</option>
+        <option value="valeur">la valeur du MOD (la cellule prend la valeur du MOD)</option></select></label>
       <button type="button" class="ghost sm" id="dm_rep_tout">Cocher tout ce qui est reportable</button>
       <button type="button" id="dm_rep_appliquer">Reporter les cartes cochées</button>
-      <span id="dm_rep_fait" class="muted small">Seules les cartes identiques à l'ORI du travail sont cochées d'office. Le report s'ajoute aux retouches de l'éditeur : tu le relis et tu peux l'annuler.</span>
-    </div>`;
+    </div>
+    <div id="dm_rep_fait" class="muted small">Une carte identique à l'ORI du travail est cochée d'office : son report est exact. Une carte qui diffère n'est pas cochée ; si tu la coches, elle reçoit le pourcentage du travail appliqué à tes valeurs — l'écart pour une carte autour de zéro, où un pourcentage n'a pas de sens. La façon se choisit carte par carte dans la dernière colonne. Le report s'ajoute aux retouches de l'éditeur : tu le relis et tu peux l'annuler.</div>`;
 }
 
 /* ----- Éditeur : sélection de cellules et retouches du fichier à modifier ----- */
@@ -5212,18 +5230,25 @@ if ($("#dm_sel")) {
     catch (e) { out.textContent = e.message; }
     $("#dm_rep_voir").disabled = false;
   };
+  $("#dm_rep_plan").addEventListener("change", e => {
+    if (e.target.id === "dm_rep_mode") document.querySelectorAll(".dm-rep-facon").forEach(f => { f.value = e.target.value === "auto" ? f.dataset.propose : e.target.value; });
+  });
   $("#dm_rep_plan").addEventListener("click", async e => {
     if (e.target.dataset.ouvrirCarte) { e.preventDefault(); dmOuvrir(+e.target.dataset.ouvrirCarte); return; }
     if (e.target.id === "dm_rep_tout") { document.querySelectorAll(".dm-rep-coche:not(:disabled)").forEach(c => { c.checked = true; }); return; }
     if (e.target.id !== "dm_rep_appliquer") return;
     const cartes = [...document.querySelectorAll(".dm-rep-coche:checked")].map(c => +c.value), fait = $("#dm_rep_fait");
     if (!cartes.length) { fait.textContent = "Coche au moins une carte."; return; }
+    const modes = {};
+    document.querySelectorAll(".dm-rep-facon").forEach(f => { if (cartes.includes(+f.dataset.i)) modes[f.dataset.i] = f.value; });
     e.target.disabled = true; fait.textContent = "Report…";
     try {
-      const d = await postJSON(`/damos/${DM.id}/report/appliquer?cible=${DM.cible.sha}`, { ori: DM.report.ori.sha, mod: DM.report.mod.sha, mode: $("#dm_rep_mode").value, cartes });
+      const d = await postJSON(`/damos/${DM.id}/report/appliquer?cible=${DM.cible.sha}`, { ori: DM.report.ori.sha, mod: DM.report.mod.sha, mode: $("#dm_rep_mode").value, modes, cartes });
       dmApresRetouche({ modifs: d.modifs });
       $("#dm_statut").value = "retouche"; $("#dm_q").value = ""; dmFiltrer();
       fait.innerHTML = `<b>${d.cartes} carte${d.cartes > 1 ? "s" : ""} reportée${d.cartes > 1 ? "s" : ""}</b> (${d.cellules} cellules)`
+        + (d.relues ? ` · ${d.relues} relue${d.relues > 1 ? "s" : ""} aux points de tes axes` : "")
+        + (d.en_ecart ? ` · ${d.en_ecart} cellule${d.en_ecart > 1 ? "s" : ""} reportée${d.en_ecart > 1 ? "s" : ""} en écart (départ nul dans le travail : pas de pourcentage)` : "")
         + (d.bornees ? ` · ${d.bornees} valeur${d.bornees > 1 ? "s" : ""} ramenée${d.bornees > 1 ? "s" : ""} à la limite de la cellule` : "")
         + (d.refusees.length ? ` · ${d.refusees.length} non reportée${d.refusees.length > 1 ? "s" : ""} : ${esc(d.refusees[0].raison)}` : "")
         + ". Relis-les dans la liste (filtre « Retouchées »), puis prépare le fichier.";

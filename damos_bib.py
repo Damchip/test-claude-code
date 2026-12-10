@@ -503,6 +503,7 @@ def _octets_differents(projet, a, b, resultats):
 # --- reporter un travail (ORI + MOD d'un autre fichier) sur le fichier à modifier -------------------
 
 MODES_REPORT = ("ecart", "pct", "valeur")
+MODE_PROPOSE = "auto"        # la façon proposée par le plan pour chaque carte : le pourcentage, ou l'écart autour de zéro
 
 
 def _coordonnees(c, rang):
@@ -521,45 +522,134 @@ def _axes_reels(projet, c, fichier, r):
 
 
 def _nouvelle(mode, b, o, m):
-    """La valeur à écrire dans le fichier à modifier (b), connaissant celle de l'ORI source (o) et du MOD source (m)."""
-    if mode == "valeur":
+    """La valeur à écrire dans le fichier à modifier (b), connaissant celle de l'ORI source (o) et du MOD source (m).
+
+    Même valeur de départ : la cellule prend la valeur du MOD, quelle que soit la façon (le report est exact).
+    En pourcentage, une valeur de départ nulle dans la source ne donne pas de pourcentage : on reporte l'écart."""
+    if mode == "valeur" or b == o:
         return m
     if mode == "pct" and o:
         return b * (m / o)
     return b + (m - o)
 
 
+def _croissant(axe):
+    return bool(axe) and all(x is not None for x in axe) and all(p < q for p, q in zip(axe, axe[1:]))
+
+
+def _poids(source, cible, n):
+    """Pour chaque point de l'axe du fichier à modifier : (rang, part) — il se lit entre source[rang] et
+    source[rang + 1], à `part` du chemin ; au-delà de l'axe source on reste à son bord. Mêmes axes (ou pas d'axe sur
+    cette dimension) : chaque point se lit sur lui-même. None si les axes diffèrent et ne permettent pas de relire."""
+    if n < 2 or source == cible:
+        return [(k, 0.0) for k in range(n)]
+    if not (_croissant(source) and _croissant(cible)) or len(source) != n or len(cible) != n:
+        return None
+    out = []
+    for x in cible:
+        if x <= source[0]:
+            out.append((0, 0.0))
+        elif x >= source[-1]:
+            out.append((n - 1, 0.0))
+        else:
+            k = bisect.bisect_right(source, x) - 1
+            out.append((k, (x - source[k]) / (source[k + 1] - source[k])))
+    return out
+
+
+def _relu(grille, px, py, ligne, col):
+    """La grille de la source (lignes × colonnes) relue au point (ligne, col) du fichier à modifier : interpolation
+    linéaire entre les points voisins de la source."""
+    (k, u), (r, v) = px[col], py[ligne]
+
+    def sur_la_ligne(rr):
+        g = grille[rr]
+        return g[k] + (g[k + 1] - g[k]) * u if u else g[k]
+    bas = sur_la_ligne(r)
+    return bas + (sur_la_ligne(r + 1) - bas) * v if v else bas
+
+
+def _pourcentages(o, m):
+    """Les pourcentages de changement (m par rapport à o) des cellules changées dont le départ n'est pas nul."""
+    return [(q / p - 1) * 100 for p, q in zip(o, m) if p is not None and q is not None and p != q and p]
+
+
+def _facon_proposee(o, m, b=None, partout=False):
+    """« pct », ou « ecart » quand un pourcentage n'a pas de sens pour ce travail : une cellule changée part de zéro,
+    les cellules changées ne sont pas toutes du même côté de zéro (cartes de correction), ou les cellules du fichier à
+    modifier (b — celles que le MOD change, ou toutes si `partout`) ne sont pas de ce côté-là."""
+    change = [p is not None and q is not None and p != q for p, q in zip(o, m)]
+    cotes = {(p > 0) - (p < 0) for p, ch in zip(o, change) if ch}
+    if len(cotes) != 1 or 0 in cotes:
+        return "ecart"
+    if b is not None:
+        cote = cotes.pop()
+        if any(x is not None and (x > 0) - (x < 0) != cote for x, ch in zip(b, change) if ch or partout):
+            return "ecart"
+    return "pct"
+
+
+def _lecture_report(projet, i, ori, res_ori, mod, res_mod, cible, resultats):
+    """Ce qu'il faut pour reporter la carte i : valeurs de la source (ORI, MOD), du fichier à modifier, et la façon de
+    relire d'un jeu d'axes à l'autre. Renvoie {o, m, b, axes_travail, axes, px, py} — axes_travail : le MOD change
+    aussi les axes de la carte ; axes : ceux du fichier à modifier n'ont pas les mêmes points que ceux de la source ;
+    px, py : _poids pour chaque dimension, ou None si les axes ne permettent pas de relire."""
+    c, r, ro, rm = projet["cartes"][i], resultats[i], res_ori[i], res_mod[i]
+    xo, yo = _axes_reels(projet, c, ori, ro)
+    xb, yb = _axes_reels(projet, c, cible, r)
+    return {"o": _reelles(projet, c, ori, ro["adresse"]), "m": _reelles(projet, c, mod, rm["adresse"]),
+            "b": _reelles(projet, c, cible, r["adresse"]),
+            "axes_travail": _axes_reels(projet, c, mod, rm) != (xo, yo), "axes": (xo, yo) != (xb, yb),
+            "px": _poids(xo, xb, c["cols"]), "py": _poids(yo, yb, c["rows"])}
+
+
+def _relisible(v):
+    """Les axes du fichier à modifier diffèrent de ceux de la source, et le changement peut être relu de l'un à l'autre."""
+    return bool(v["axes"] and not v["axes_travail"] and v["px"] and v["py"])
+
+
 def plan_report(data_dir, ident, sha, sha_ori, sha_mod):
     """Ce que le MOD source change par rapport à son ORI, carte par carte, et ce qui peut en être reporté sur le
     fichier à modifier (qui peut être d'une autre version du logiciel).
 
-    Renvoie {cartes: [{i, cellules, total, etat, coche, ecart_min, ecart_max, differentes_de_la_source,
-    touchees_differentes (parmi les cellules que le MOD change)}], non_comparees,
-    hors_cartes, octets_differents, mode_source}. etat :
-      « identique »    la carte du fichier à modifier est la même que dans l'ORI source : report exact ;
-      « differente »   elle en diffère déjà (autre version) : report possible, à regarder ;
-      « axes »         ses axes n'ont pas les mêmes points que ceux de la source : report risqué ;
-      « deduite »      sa position dans le fichier à modifier n'est pas prouvée ;
-      « introuvable »  elle n'a pas été retrouvée dans le fichier à modifier : pas de report."""
+    Renvoie {cartes: [{i, cellules, total, etat, coche, ecart_min, ecart_max, pct_min, pct_max (None si un
+    pourcentage n'a pas de sens : départ nul, valeurs de part et d'autre de zéro), facon (« pct » ou « ecart » : celle
+    qui est proposée pour la carte), differentes_de_la_source, touchees_differentes (parmi les cellules que le MOD
+    change), relu (les axes diffèrent et le report en pourcentage ou en écart sera relu aux points des axes du
+    fichier à modifier)}], non_comparees, hors_cartes, octets_differents, mode_source}. etat :
+      « identique »     la carte du fichier à modifier est la même que dans l'ORI source : report exact ;
+      « differente »    elle en diffère déjà (autre version) : report en pourcentage, à relire ;
+      « axes »          ses axes n'ont pas les mêmes points que ceux de la source ;
+      « axes_travail »  le MOD source change aussi les axes de la carte : le report cellule à cellule est risqué ;
+      « deduite »       sa position dans le fichier à modifier n'est pas prouvée ;
+      « introuvable »   elle n'a pas été retrouvée dans le fichier à modifier : pas de report."""
     projet, cible, resultats = analyser(data_dir, ident, sha)
     _, mod, res_mod, bilan = comparer(data_dir, ident, sha_ori, sha_mod)
     _, ori, res_ori = analyser(data_dir, ident, sha_ori)
     cartes = []
     for d in bilan["differentes"]:
         i = d["i"]
-        c, r, ro = projet["cartes"][i], resultats[i], res_ori[i]
-        ligne = dict(d, differentes_de_la_source=0, touchees_differentes=0)
+        r = resultats[i]
+        ligne = dict(d, differentes_de_la_source=0, touchees_differentes=0, relu=False, pct_min=None, pct_max=None)
+        o = _reelles(projet, projet["cartes"][i], ori, res_ori[i]["adresse"])
+        m = _reelles(projet, projet["cartes"][i], mod, res_mod[i]["adresse"])
+        ligne["facon"] = _facon_proposee(o, m)
+        if ligne["facon"] == "pct":
+            pct = _pourcentages(o, m)
+            ligne["pct_min"], ligne["pct_max"] = _fini(min(pct)), _fini(max(pct))
         if r.get("adresse") is None:
             etat = "introuvable"
         else:
-            source = _reelles(projet, c, ori, ro["adresse"])
-            ici = _reelles(projet, c, cible, r["adresse"])
-            modifie = _reelles(projet, c, mod, res_mod[i]["adresse"])
-            ligne["differentes_de_la_source"] = sum(1 for p, q in zip(source, ici) if p != q)
-            ligne["touchees_differentes"] = sum(1 for p, q, m in zip(source, ici, modifie) if p != m and p != q)
+            v = _lecture_report(projet, i, ori, res_ori, mod, res_mod, cible, resultats)
+            ligne["differentes_de_la_source"] = sum(1 for p, q in zip(v["o"], v["b"]) if p != q)
+            ligne["touchees_differentes"] = sum(1 for p, q, m in zip(v["o"], v["b"], v["m"]) if p != m and p != q)
+            ligne["relu"] = _relisible(v)
+            ligne["facon"] = _facon_proposee(v["o"], v["m"], v["b"], ligne["relu"])
             if r["statut"] == damos.DEDUITE:
                 etat = "deduite"
-            elif _axes_reels(projet, c, ori, ro) != _axes_reels(projet, c, cible, r):
+            elif v["axes_travail"]:
+                etat = "axes_travail"
+            elif v["axes"]:
                 etat = "axes"
             else:
                 etat = "differente" if ligne["differentes_de_la_source"] else "identique"
@@ -569,20 +659,58 @@ def plan_report(data_dir, ident, sha, sha_ori, sha_mod):
             "plages_hors": bilan.get("plages_hors", []), "plages_hors_total": bilan.get("plages_hors_total", 0)}
 
 
-def reporter(data_dir, ident, sha, sha_ori, sha_mod, indices, mode="ecart"):
+def _cellules_report(c, v, mode):
+    """Les cellules à écrire pour reporter une carte : ([[ligne, colonne, valeur]], relu, cellules passées en écart).
+
+    Mêmes axes : cellule à cellule, sur les cellules que le MOD change. Axes différents (et lisibles) : le
+    pourcentage — ou l'écart — du travail est relu aux points des axes du fichier à modifier, si bien qu'une cellule
+    reçoit le changement du point de fonctionnement qu'elle représente ; « valeur » reste cellule à cellule."""
+    o, m, b = v["o"], v["m"], v["b"]
+    change = [p is not None and q is not None and p != q for p, q in zip(o, m)]
+    relu = _relisible(v) and mode != "valeur"
+    if not relu:
+        liste, en_ecart = [], 0
+        for rang, (vb, vo, vm) in enumerate(zip(b, o, m)):
+            if not change[rang] or vb is None:
+                continue
+            en_ecart += mode == "pct" and vb != vo and not vo
+            liste.append([*_coordonnees(c, rang), _nouvelle(mode, vb, vo, vm)])
+        return liste, False, en_ecart
+    # un départ nul parmi les cellules changées : pas de pourcentage à relire, toute la carte passe en écart
+    en_pct = mode == "pct" and all(vo for vo, ch in zip(o, change) if ch)
+    neutre = 1.0 if en_pct else 0.0
+    rang_de = lambda ligne, col: damos.cellule(c, ligne, col)
+    grille = [[(m[k] / o[k] if en_pct else m[k] - o[k]) if change[k] else neutre
+               for k in (rang_de(ligne, col) for col in range(c["cols"]))] for ligne in range(c["rows"])]
+    liste = []
+    for ligne in range(c["rows"]):
+        for col in range(c["cols"]):
+            vb, g = b[rang_de(ligne, col)], _relu(grille, v["px"], v["py"], ligne, col)
+            if vb is None or abs(g - neutre) < 1e-12:
+                continue
+            liste.append([ligne, col, vb * g if en_pct else vb + g])
+    return liste, True, 0 if en_pct or mode != "pct" else len(liste)
+
+
+def reporter(data_dir, ident, sha, sha_ori, sha_mod, indices, mode=MODE_PROPOSE, modes=None):
     """Écrit, comme des retouches de l'éditeur, ce que le MOD source change dans les cartes choisies.
 
-    mode : « ecart » (même écart que dans la source), « pct » (même pourcentage) ou « valeur » (la valeur du MOD).
-    Rien n'est écrit dans le fichier déposé : les retouches s'ajoutent à celles de l'éditeur, où elles se relisent et
-    s'annulent. Renvoie {cartes, cellules, bornees, refusees: [{i, raison}]}."""
-    if mode not in MODES_REPORT:
+    mode : « pct » (même pourcentage que dans la source), « ecart » (même écart), « valeur » (la valeur du MOD) ou
+    « auto » (la façon que le plan propose pour chaque carte : le pourcentage, ou l'écart quand les valeurs sont
+    nulles ou de part et d'autre de zéro) ; modes : {indice de carte: mode} pour les cartes à reporter autrement.
+    Là où la cellule part de la même valeur que dans l'ORI source, toutes les façons donnent la valeur du MOD. Rien
+    n'est écrit dans le fichier déposé : les retouches s'ajoutent à celles de l'éditeur, où elles se relisent et
+    s'annulent. Renvoie {cartes, cellules, bornees, relues, en_ecart, facons: {mode: cartes}, refusees: [{i, raison}]}."""
+    modes = modes if isinstance(modes, dict) else {}
+    if any(x not in MODES_REPORT + (MODE_PROPOSE,) for x in (mode, *modes.values())):
         raise ErreurDamos("Façon de reporter inconnue.")
+    modes = {str(k): x for k, x in modes.items()}
     projet, cible, resultats = analyser(data_dir, ident, sha)
     _, mod, res_mod, bilan = comparer(data_dir, ident, sha_ori, sha_mod)
     _, ori, res_ori = analyser(data_dir, ident, sha_ori)
     differentes = {d["i"] for d in bilan["differentes"]}
-    faites = cellules = bornees = 0
-    refusees = []
+    faites = cellules = bornees = relues = en_ecart = 0
+    refusees, facons = [], {}
     for i in dict.fromkeys(indices if isinstance(indices, list) else []):
         if isinstance(i, bool) or not isinstance(i, int) or i not in differentes:
             refusees.append({"i": i, "raison": "le MOD source ne change pas cette carte"})
@@ -591,17 +719,13 @@ def reporter(data_dir, ident, sha, sha_ori, sha_mod, indices, mode="ecart"):
         if r.get("adresse") is None:
             refusees.append({"i": i, "raison": "carte non retrouvée dans le fichier à modifier"})
             continue
-        o = _reelles(projet, c, ori, res_ori[i]["adresse"])
-        m = _reelles(projet, c, mod, res_mod[i]["adresse"])
+        v = _lecture_report(projet, i, ori, res_ori, mod, res_mod, cible, resultats)
+        facon = modes.get(str(i), mode)
+        if facon == MODE_PROPOSE:
+            facon = _facon_proposee(v["o"], v["m"], v["b"], _relisible(v))
         # on part des valeurs du fichier déposé, pas de ses retouches : reporter deux fois donne le même résultat
         # (une cellule déjà retouchée à la main dans ces cartes prend la valeur du report)
-        b = _reelles(projet, c, cible, r["adresse"])
-        liste = []
-        for rang, (vb, vo, vm) in enumerate(zip(b, o, m)):
-            if vo == vm or vb is None or vo is None or vm is None:
-                continue
-            ligne, col = _coordonnees(c, rang)
-            liste.append([ligne, col, _nouvelle(mode, vb, vo, vm)])
+        liste, relu, n_ecart = _cellules_report(c, v, facon)
         if not liste:
             continue
         try:
@@ -610,7 +734,10 @@ def reporter(data_dir, ident, sha, sha_ori, sha_mod, indices, mode="ecart"):
             refusees.append({"i": i, "raison": str(e)})
             continue
         faites, cellules, bornees = faites + 1, cellules + len(liste), bornees + n
-    return {"cartes": faites, "cellules": cellules, "bornees": bornees, "refusees": refusees}
+        relues, en_ecart = relues + relu, en_ecart + n_ecart
+        facons[facon] = facons.get(facon, 0) + 1
+    return {"cartes": faites, "cellules": cellules, "bornees": bornees, "relues": relues, "en_ecart": en_ecart,
+            "facons": facons, "refusees": refusees}
 
 
 # --- ce que l'interface affiche --------------------------------------------------------------------

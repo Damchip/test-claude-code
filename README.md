@@ -436,10 +436,24 @@ logiciel. Une fois ce fichier analysé, ouvre *Reporter un travail existant*, ch
 - l'outil liste les cartes du Damos que le MOD change par rapport à son ORI, avec le nombre de cellules et l'écart ;
 - pour chacune, il dit où elle en est **dans ton fichier** : *identique à l'ORI du travail* (report exact, cochée
   d'office), *diffère déjà de l'ORI du travail* (autre version : à relire ; l'outil précise si les cellules à changer
-  partent de la même valeur), *axes différents* (une même cellule ne correspond plus au même point de fonctionnement),
-  *position à vérifier*, ou *introuvable* (pas de report) ;
-- tu choisis la façon de reporter — **même écart**, **même pourcentage** ou **valeur du MOD** — puis *Reporter les
-  cartes cochées*.
+  partent de la même valeur), *axes différents*, *le travail change les axes*, *position à vérifier*, ou *introuvable*
+  (pas de report) ;
+- tu coches, puis *Reporter les cartes cochées*.
+
+**Façon de reporter.** Là où une cellule part de la même valeur que dans l'ORI du travail, elle prend la valeur du
+MOD : le report est exact. Là où elle part d'une autre valeur, trois façons, à choisir carte par carte dans la
+dernière colonne :
+
+- **pourcentage** (proposé) : +10 % dans le travail = +10 % sur ta valeur ;
+- **écart** : +2 dans le travail = +2 sur ta valeur. Il est proposé d'office pour les cartes **autour de zéro**
+  (corrections, valeurs nulles ou de part et d'autre de zéro), où un pourcentage n'a pas de sens ;
+- **valeur du MOD** : la cellule prend la valeur du MOD, quelle que soit la tienne.
+
+**Axes différents.** Quand les axes de la carte n'ont pas les mêmes points dans les deux logiciels, le pourcentage
+(ou l'écart) du travail est **relu aux points de tes axes**, par interpolation : une cellule à 950 tr/min reçoit ce
+que le travail fait entre 700 et 1000 tr/min. Au-delà du bout de l'axe du travail, c'est le changement du bord qui
+s'applique. Si un axe est illisible ou non croissant, le report reste cellule à cellule, et c'est indiqué. Quand le
+MOD du travail change lui-même les axes de la carte, ils ne sont pas reportés : la carte est signalée.
 
 Le report s'écrit comme des retouches de l'éditeur : tu le relis carte par carte (filtre *Retouchées*), tu peux
 l'annuler, et ton fichier déposé n'est pas modifié. Reporter deux fois ne cumule pas. Les octets que le MOD change
