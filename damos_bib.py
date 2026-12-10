@@ -287,7 +287,33 @@ def reconnaitre(data_dir, sha):
     """Les Damos de la bibliothèque, du plus au moins ressemblant au fichier déposé.
 
     Renvoie [{id, titre, blocs, trouves, score}] — score : part des morceaux de l'empreinte présents dans le fichier."""
-    cible = lire_cible(data_dir, sha)
+    return _ressemblances(data_dir, lire_cible(data_dir, sha))
+
+
+# --- un fichier à modifier qui vient d'une demande du fileservice ----------------------------------
+
+def lier_demande(data_dir, sha, demande):
+    """Retient de quelle demande vient le fichier déposé, pour y livrer le fichier retouché. demande : {origine
+    (« fs » : demandes de cet outil ; « enligne » : demandes de l'outil en ligne, vues du PC), did, numero, societe,
+    fichier_nom, prestations}. Gardé avec le fichier, 48 h comme lui."""
+    if not SHA.fullmatch(sha or ""):
+        raise ErreurDamos("Fichier à modifier introuvable : dépose-le de nouveau.")
+    _ecrire(os.path.join(_dossier(data_dir, "cibles"), sha + ".demande.json"), json.dumps(demande, ensure_ascii=False).encode("utf-8"))
+
+
+def demande_liee(data_dir, sha):
+    """La demande d'où vient ce fichier déposé, ou None."""
+    if not SHA.fullmatch(sha or ""):
+        return None
+    try:
+        with open(os.path.join(_dossier(data_dir, "cibles"), sha + ".demande.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) and d.get("origine") in ("fs", "enligne") and isinstance(d.get("did"), int) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _ressemblances(data_dir, cible):
     out = []
     for m in lister(data_dir):
         try:

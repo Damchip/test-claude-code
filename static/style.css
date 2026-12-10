@@ -602,6 +602,9 @@ table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
 .dm-ctl-tete{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
 .dm-ctl-points{line-height:2}
 .dm-controle details{margin-top:6px}
+.dm-demande{margin:2px 0 6px;font-size:13px}
+.dm-livrer{margin-top:8px;gap:8px}
+.dm-livrer input{flex:1;min-width:220px}
 .dm-valeurs td.dm-autre{outline:2px solid #5aa9ff;outline-offset:-2px}
 .dm-trouves{margin:4px 0 8px;font-size:13px;line-height:2}
 .dm-trouves:empty{display:none}

@@ -235,6 +235,7 @@ $("#m_save").onclick = async () => {
 /* ===================== Onglets ===================== */
 function esc(s){return (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 
+let DM_SANS_CHARGER = false;      // l'onglet Damos s'ouvre sans recharger sa liste : celui qui l'ouvre s'en charge (demande du fileservice)
 function showView(v) {
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.view === v));
   ["search", "solutions", "import", "viz", "damos", "patch", "batch", "dash", "jobs", "inbox", "enligne", "fs", "clients", "inspect"].forEach(name => {
@@ -243,7 +244,7 @@ function showView(v) {
   });
   if (v === "solutions") loadSolutions();
   if (v === "viz") initViz();
-  if (v === "damos") loadDamos();
+  if (v === "damos" && !DM_SANS_CHARGER) loadDamos();
   if (v === "patch") initPatch();
   if (v === "dash") initDash();
   if (v === "jobs" && !window.openingDos) loadJobs();
@@ -3696,6 +3697,7 @@ async function openFs(id) {
       <button class="ghost sm" data-fsact="analyser">Analyser</button>
       ${ferme ? "" : `<button class="patchbtn sm" data-fsact="unclic" title="Solution même stock en bibliothèque + patch propre + checksums prêts">⚡ Livrer en un clic</button>`}
       <button class="ghost sm" data-fsact="autopatch">Auto-patch</button>
+      <button class="ghost sm" data-fsact="damos" title="Ouvre le fichier du client dans l'onglet Damos : cartes nommées, retouches, contrôle, puis livraison dans cette demande">Éditeur Damos</button>
       ${!ferme && d.statut !== "en_cours" ? `<button class="ghost sm" data-fsstat="en_cours">Passer en traitement</button>` : ""}
     </div>
     <div class="fs-ana muted small"></div>
@@ -3877,6 +3879,12 @@ $("#fsDetail").addEventListener("click", async e => {
       if (!confirm(`Livrer maintenant au client ?\n\n${cr.types.join(" + ")}\nFiche(s) : ${cr.fiches.join(", ")}\nChecksum : ${cr.checksum || "OK"}\n\nLe client est prévenu par e-mail.`)) return;
       const d = await postJSON(`/fs/demandes/${id}/livrer-auto`, { auteur: fsAuteur() });
       alert(`Version ${d.version} livrée. ${d.mail || ""}`);
+    } else if (b.dataset.fsact === "damos") {
+      out.textContent = "Ouverture dans l'éditeur Damos…";
+      const d = await postJSON(`/fs/demandes/${id}/damos`, {});
+      out.textContent = "";
+      await dmDepuisDemande(d);
+      return;
     } else if (b.dataset.fsact === "autopatch") {
       const row = fsRows.find(r => r.id === id) || {};
       const blob = await (await fetch(`/fs/demandes/${id}/original`)).blob();
@@ -4598,7 +4606,7 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null };
 const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15, manuel: 16 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
@@ -4705,7 +4713,7 @@ async function loadDamos(garder) {
     ? DM.liste.map(m => `<option value="${m.id}">${esc(m.titre)}</option>`).join("")
     : '<option value="">— aucun Damos importé —</option>';
   if (DM.liste.some(m => m.id === avant)) $("#dm_sel").value = avant;
-  if ($("#dm_sel").value !== DM.id || !DM.charge) dmChoisir();
+  if ($("#dm_sel").value !== DM.id || !DM.charge) await dmChoisir();
 }
 
 async function dmChoisir() {
@@ -4719,8 +4727,10 @@ async function dmChoisir() {
   if (!m) { DM.lignes = []; $("#dm_meta").textContent = ""; $("#dm_filtres").classList.add("hidden"); $("#dm_export").classList.add("hidden"); $("#dm_liste").innerHTML = ""; $("#dm_count").textContent = ""; return; }
   dmMeta(m, m.cartes);
   $("#dm_liste").innerHTML = '<div class="muted small">Lecture du Damos…</div>';
+  const jeton = ++DM.jeton;
   try {
     const d = await dmJSON(`/damos/${DM.id}/cartes`);
+    if (jeton !== DM.jeton) return;                      // un autre Damos a été choisi, ou une analyse lancée, entre-temps
     dmAfficher(d);
     dmApprisCharger();
   } catch (e) { $("#dm_liste").innerHTML = ""; $("#dm_out").textContent = e.message; }
@@ -4895,7 +4905,8 @@ function dmBilan() {
       <span class="badge danger">${n.introuvable} introuvables</span></div>`;
   }).join("");
   const c = DM.cible;
-  $("#dm_bilan").innerHTML = `<div class="muted small">${esc(c.nom)} · ${(c.taille / 1048576).toFixed(2)} Mo${c.meme_taille ? "" : " · taille différente du binaire du Damos"}${c.forme && c.forme !== "bin" ? ` · fichier ${c.forme === "hex" ? "HEX" : "S-Record"} mis à plat, premier octet à l'adresse ${dmHex(c.base)}` : ""}</div>` + lignes;
+  $("#dm_bilan").innerHTML = (c.demande ? `<div class="dm-demande">Demande <b>${dmDemandeTexte(c.demande)}</b> <button type="button" class="ghost sm" id="dm_vers_demande">Retour à la demande</button></div>` : "")
+    + `<div class="muted small">${esc(c.nom)} · ${(c.taille / 1048576).toFixed(2)} Mo${c.meme_taille ? "" : " · taille différente du binaire du Damos"}${c.forme && c.forme !== "bin" ? ` · fichier ${c.forme === "hex" ? "HEX" : "S-Record"} mis à plat, premier octet à l'adresse ${dmHex(c.base)}` : ""}</div>` + lignes;
 }
 
 function dmFiltrer() {
@@ -5102,10 +5113,12 @@ const DM_EXPLICATIONS = {
 /* Dépose le fichier à modifier (ou reprend celui que « Trouver le Damos » a déjà déposé) et cherche les cartes. */
 async function dmAnalyser(fd) {
   $("#dm_out").textContent = "Recherche des cartes… (de quelques secondes à une minute)"; $("#dm_analyser").disabled = true;
+  const jeton = ++DM.jeton;
   try {
     const d = await dmJSON(`/damos/${DM.id}/analyser`, { method: "POST", body: fd });
+    if (jeton !== DM.jeton) return;
     DM.cible = d.cible; DM.carte = null; $("#dm_detail").innerHTML = ""; $("#dm_out").textContent = "";
-    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.controle = null; dmControleAfficher(); dmBandeau(); dmComparaison();
+    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.controle = null; DM.livre = null; dmControleAfficher(); dmBandeau(); dmComparaison();
     $("#dm_seul").classList.remove("hidden");
     dmAfficher(d);
   } catch (e) { $("#dm_out").textContent = e.message; }
@@ -5258,6 +5271,7 @@ async function dmRetoucher(op) {
 
 /* Après une retouche ou une annulation : la fiche, le compteur de la liste et le bandeau suivent. */
 function dmApresRetouche(d) {
+  DM.livre = null;                                                       // le fichier livré ne contient pas cette retouche
   if (DM.controle && DM.controle.source === "retouches") { DM.controle = null; dmControleAfficher(); }      // il ne décrit plus les retouches
   DM.modifs = d.modifs; DM.prepare = null;
   for (const l of DM.lignes) l[DM_C.retouches] = 0;
@@ -5277,6 +5291,58 @@ function dmApresRetouche(d) {
 }
 
 /* Bandeau des retouches : ce qui a été modifié, préparation et téléchargement du fichier. */
+/* Les Damos de la bibliothèque qui ressemblent à un fichier déposé, avec un bouton « Utiliser » pour chacun. */
+function dmRessemblants(d) {
+  const bons = d.damos.filter(x => x.score >= 10);
+  return bons.length ? `<div class="muted small">Damos qui ressemblent à <b>${esc(d.cible.nom)}</b> — part des repères du Damos retrouvés dans le fichier :</div>` + bons.map(x =>
+    `<div><button type="button" class="${x.id === bons[0].id ? "" : "ghost"} sm" data-damos="${x.id}" data-sha="${d.cible.sha}" data-nom="${esc(d.cible.nom)}">Utiliser</button>
+      <b>${esc(x.titre)}</b> — ${x.score} % <span class="muted small">(${x.trouves} repères sur ${x.blocs})
+      ${x.score >= 97 ? "· même logiciel" : x.score >= 50 ? "· même calculateur, autre version du logiciel" : "· ressemblance partielle"}</span></div>`).join("")
+    : `<span class="muted small">Aucun Damos de la bibliothèque ne correspond à ${esc(d.cible.nom)}${d.damos.length ? "" : " (la bibliothèque est vide)"}.</span>`;
+}
+
+/* ----- Fileservice : le fichier d'une demande ouvert dans l'éditeur, puis le fichier retouché livré dans la demande ----- */
+const dmDemandeTexte = l => `${esc(l.numero)} · ${esc(l.societe)}${l.prestations ? " · " + esc(l.prestations) : ""}`;
+
+/* d : la réponse de /fs/demandes/<id>/damos (ou /enligne/…) — le fichier est déjà déposé et lié à sa demande. */
+async function dmDepuisDemande(d) {
+  DM_SANS_CHARGER = true; showView("damos"); DM_SANS_CHARGER = false;
+  const meilleur = d.damos.find(x => x.score >= 50);
+  await loadDamos(meilleur ? meilleur.id : undefined);
+  $("#dm_trouves").innerHTML = `<div class="dm-demande">Demande <b>${dmDemandeTexte(d.demande)}</b></div>` + dmRessemblants(d)
+    + (meilleur ? "" : '<div class="muted small">Aucun Damos de ce calculateur dans la bibliothèque : importe-le, puis rouvre la demande dans l\'éditeur.</div>');
+  if (!meilleur || !$("#dm_corps") || $("#dm_corps").classList.contains("hidden")) return;
+  if (DM.id !== meilleur.id) { $("#dm_sel").value = meilleur.id; await dmChoisir(); }
+  const fd = new FormData(); fd.append("sha", d.cible.sha); fd.append("nom", d.cible.nom);
+  await dmAnalyser(fd);
+}
+
+/* Retour à la demande d'où vient le fichier à modifier. */
+function dmVersDemande(l) {
+  if (l.origine === "enligne") { showView("enligne"); if (typeof ouvrirEl === "function") ouvrirEl(l.did); }
+  else { showView("fs"); openFs(l.did); }
+}
+
+async function dmLivrer(confirme) {
+  const l = DM.cible.demande, out = $("#dm_prep_out"), b = $("#dm_livrer");
+  if (!confirme && !confirm(`Livrer le fichier retouché dans la demande ${l.numero} (${l.societe}) ?\n\nLe client est prévenu par e-mail.`)) return;
+  if (b) b.disabled = true;
+  out.textContent = "Contrôle et livraison…";
+  try {
+    const r = await fetch(`/damos/${DM.id}/modifs/livrer?cible=${DM.cible.sha}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note: ($("#dm_liv_note") || {}).value || "", confirme: !!confirme }) });
+    const d = await r.json();
+    if (r.status === 409 && d.a_confirmer) {
+      out.textContent = "";
+      if (confirm("Avant de livrer :\n\n— " + d.a_confirmer.join("\n— ") + "\n\nLivrer quand même ? La note visible du client dira que les checksums sont à corriger s'ils ne le sont pas.")) return dmLivrer(true);
+      out.textContent = "Livraison annulée."; if (b) b.disabled = false; return;
+    }
+    if (!r.ok || d.error) throw new Error(d.error || "Livraison impossible.");
+    DM.livre = { version: d.version, mail: d.mail || "", nom: d.nom };
+    dmBandeau();
+  } catch (e) { out.textContent = e.message; if (b) b.disabled = false; }
+}
+
 /* ----- Contrôle avant envoi : ce que les retouches (ou un fichier retouché ailleurs) ont de remarquable ----- */
 const DM_NIVEAUX = { ok: ["ok", "sans remarque"], attention: ["warn", "à regarder"], alerte: ["danger", "alerte"] };
 
@@ -5337,7 +5403,12 @@ function dmBandeau() {
     </div>
     ${p ? `<div class="dm-prepare"><span class="badge ${p.checksum.pret ? "ok" : "warn"}">${p.checksum.pret ? "checksums corrigés" : "checksums à vérifier"}</span>
       ${esc(p.checksum.note || "")} <a class="btn" href="/damos/${DM.id}/modifs/fichier?cible=${DM.cible.sha}&nom=${encodeURIComponent(DM.cible.nom)}">Télécharger ${esc(nom)}</a>
-      <span class="muted small">${(p.taille / 1048576).toFixed(2)} Mo${p.forme === "hex" ? " · HEX" : p.forme === "srec" ? " · S-Record" : ""}</span></div>` : ""}`;
+      <span class="muted small">${(p.taille / 1048576).toFixed(2)} Mo${p.forme === "hex" ? " · HEX" : p.forme === "srec" ? " · S-Record" : ""}</span></div>` : ""}
+    ${p && DM.cible.demande ? (DM.livre
+      ? `<div class="dm-prepare"><span class="badge ok">livré (v${DM.livre.version})</span> ${esc(DM.livre.nom)} dans la demande ${esc(DM.cible.demande.numero)}. ${esc(DM.livre.mail)}
+          <button type="button" class="ghost sm" id="dm_vers_demande2">Voir la demande</button></div>`
+      : `<div class="patch-row dm-livrer"><input type="text" id="dm_liv_note" placeholder="note visible par le client (optionnel)" maxlength="300">
+          <button type="button" id="dm_livrer" title="Le contrôle avant envoi est refait ; le client est prévenu par e-mail">Livrer dans la demande ${esc(DM.cible.demande.numero)}</button></div>`) : ""}`;
 }
 
 function dmDetail() {
@@ -5487,12 +5558,7 @@ if ($("#dm_sel")) {
     out.innerHTML = '<span class="muted small">Comparaison avec les Damos de la bibliothèque…</span>'; $("#dm_trouver").disabled = true;
     try {
       const d = await dmJSON("/damos/reconnaitre", { method: "POST", body: fd });
-      const bons = d.damos.filter(x => x.score >= 10);
-      out.innerHTML = bons.length ? `<div class="muted small">Damos qui ressemblent à <b>${esc(d.cible.nom)}</b> — part des repères du Damos retrouvés dans le fichier :</div>` + bons.map(x =>
-        `<div><button type="button" class="${x.id === bons[0].id ? "" : "ghost"} sm" data-damos="${x.id}" data-sha="${d.cible.sha}" data-nom="${esc(d.cible.nom)}">Utiliser</button>
-          <b>${esc(x.titre)}</b> — ${x.score} % <span class="muted small">(${x.trouves} repères sur ${x.blocs})
-          ${x.score >= 97 ? "· même logiciel" : x.score >= 50 ? "· même calculateur, autre version du logiciel" : "· ressemblance partielle"}</span></div>`).join("")
-        : `<span class="muted small">Aucun Damos de la bibliothèque ne correspond à ${esc(d.cible.nom)}${d.damos.length ? "" : " (la bibliothèque est vide)"}.</span>`;
+      out.innerHTML = dmRessemblants(d);
     } catch (e) { out.textContent = e.message; }
     $("#dm_trouver").disabled = false;
   };
@@ -5519,6 +5585,7 @@ if ($("#dm_sel")) {
     $("#dm_comparer").disabled = false;
   };
   $("#dm_a2l").onclick = dmExporterA2l;
+  $("#dm_bilan").addEventListener("click", e => { if (e.target.id === "dm_vers_demande" && DM.cible && DM.cible.demande) dmVersDemande(DM.cible.demande); });
   $("#dm_ctl_autre").onclick = () => dmControler(true);
   $("#dm_controle").addEventListener("click", e => {
     const d = DM.controle;
@@ -5637,6 +5704,8 @@ if ($("#dm_sel")) {
       } catch (err) { $("#dm_prep_out").textContent = err.message; }
     }
     if (e.target.id === "dm_controler") { dmControler(false); return; }
+    if (e.target.id === "dm_livrer") { dmLivrer(false); return; }
+    if (e.target.id === "dm_vers_demande2") { dmVersDemande(DM.cible.demande); return; }
     if (e.target.id === "dm_preparer") {
       e.target.disabled = true; $("#dm_prep_out").textContent = "Fabrication du fichier et contrôle des checksums… (jusqu'à une demi-minute)";
       try { DM.prepare = await postJSON(`/damos/${DM.id}/modifs/preparer?cible=${DM.cible.sha}`, {}); dmBandeau(); if (DM.controle && DM.controle.source === "retouches") dmControler(false); }
@@ -5752,6 +5821,7 @@ function ouvrirEl(id) {
     <div class="fs-sec fs-actions">
       <button class="patchbtn sm" data-elact="unclic" title="Bibliothèque de ce PC : solution même stock + patch propre + checksums prêts">⚡ Préparer et livrer</button>
       <a class="ghost sm btn-link" href="/enligne/demandes/${x.id}/original">Télécharger l'original</a>
+      <button class="ghost sm" data-elact="damos" title="Télécharge l'original et l'ouvre dans l'onglet Damos de ce PC ; le fichier retouché se livre ensuite dans cette demande">Éditeur Damos</button>
       ${x.statut === "recu" ? '<button class="ghost sm" data-elact="traitement">Passer en traitement</button>' : ""}
     </div>
     <div class="fs-sec"><b>Livrer un fichier préparé à la main</b> <span class="muted small">(Auto-patch, Cartes 2D… sur ce PC)</span>
@@ -5780,6 +5850,12 @@ if ($("#elListe")) {
         }
         const r = await postJSON(`/enligne/demandes/${EL_SEL}/livrer-auto`, {});
         out.innerHTML = `<span class="badge ok">livré</span> ${esc(r.mail || "")}`;
+      } else if (act === "damos") {
+        out.innerHTML = '<span class="spin"></span> Téléchargement de l\'original…';
+        const d = await postJSON(`/enligne/demandes/${EL_SEL}/damos`, {});
+        out.textContent = "";
+        await dmDepuisDemande(d);
+        return;
       } else if (act === "traitement") {
         await postJSON(`/enligne/demandes/${EL_SEL}/traitement`, {});
         out.textContent = "Demande passée en traitement.";

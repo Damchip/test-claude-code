@@ -482,6 +482,28 @@ Seules les fiches des prestations du catalogue sont lues : **Stage 1, E85 / Flex
 qui en mêle une autre est laissée de côté, en entier. Une fiche dont le fichier a changé depuis est réapprise à la
 recherche suivante. *Oublier* retire ce qu'une fiche a appris, sans toucher à la base.
 
+### Du fileservice à l'éditeur, et retour
+
+Dans la fiche d'une demande (onglet *Fileservice*, ou *En ligne* sur le PC de l'atelier), **Éditeur Damos** :
+
+1. dépose le fichier du client comme fichier à modifier (gardé 48 h, comme tout fichier déposé dans l'onglet Damos) ;
+2. désigne le Damos de la bibliothèque qui lui correspond — dès que la moitié de ses repères est retrouvée dans le
+   fichier — le sélectionne et lance la recherche des cartes. Si aucun ne correspond, la liste des ressemblances
+   partielles est affichée : importe le Damos du calculateur, puis rouvre la demande ;
+3. rappelle la demande en tête de l'onglet (numéro, client, prestations), avec *Retour à la demande*.
+
+Tu retouches, tu contrôles, tu prépares le fichier, puis **Livrer dans la demande** :
+
+- le contrôle avant envoi est refait. Une **alerte**, ou des **checksums que l'outil n'a pas corrigés**, demandent une
+  confirmation qui dit pourquoi ;
+- sans checksums corrigés, la note visible du client se termine par « Checksums à corriger à l'écriture. » ;
+- le fichier est rangé comme une livraison ordinaire (version suivante, demande *prête*) et le client est prévenu par
+  e-mail, comme avec *Livrer* dans la demande ;
+- sur le PC de l'atelier, pour une demande de l'outil en ligne, la livraison part par la passerelle.
+
+La livraison est notée au journal avec le numéro de la demande, le nombre de cellules et l'état des checksums.
+En ligne, tout cela demande que les Damos y soient autorisés (case de l'onglet Damos, réservée à l'administrateur).
+
 ### Contrôle avant envoi
 
 *Contrôler avant envoi*, dans le bandeau des retouches, passe en revue ce que tu t'apprêtes à envoyer :

@@ -52,7 +52,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.80.0"
+APP_VERSION = "1.81.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -218,7 +218,7 @@ JOURNAL_ACTIONS = {
     "clients_supprimer": "Suppression de compte (RGPD)", "clients_niveau": "Niveau client",
     "clients_mdp": "Mot de passe client modifié",
     "damos_importer": "Damos importé", "damos_supprimer": "Damos supprimé", "damos_reglage": "Damos en ligne (réglage)",
-    "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main", "damos_controler": "Damos : contrôle avant envoi",
+    "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main", "damos_controler": "Damos : contrôle avant envoi", "damos_livrer": "Livraison (éditeur Damos)",
     "fs_reglages_set": "Réglages fileservice", "clients_smtp_set": "Réglages e-mail",
     "equipe_creer": "Compte atelier créé", "equipe_modifier": "Compte atelier modifié",
     "passerelle_livrer": "Livraison (PC atelier)", "passerelle_statut": "Changement de statut (PC atelier)",
@@ -272,6 +272,11 @@ def _journaliser(resp):
                 else "façons " + ", ".join(f"« {k} » ×{n}" for k, n in sorted(facons.items())))
             if r.get("relues"):
                 detail += f" · {r['relues']} relue(s) sur les axes du fichier"
+        if ep == "damos_livrer":
+            r = resp.get_json(silent=True) or {}
+            cible = r.get("demande") or ""
+            detail = f"v{r.get('version')} · {r.get('cellules')} cellule(s) · {r.get('cartes')} carte(s) · checksum {r.get('checksum')}" + (
+                f" · livré malgré {r.get('alertes')} alerte(s)" if r.get("alertes") else "")
         if ep == "damos_controler":
             r = resp.get_json(silent=True) or {}
             detail = f"{len(r.get('cartes') or [])} carte(s) · {r.get('alertes')} alerte(s) · {r.get('attentions')} point(s) à regarder" + (" · fichier comparé" if r.get("source") == "autre" else "")
@@ -3232,7 +3237,8 @@ def damos_analyser(ident):
     return _damos_json({"cible": {"sha": sha, "nom": nom_cible, "taille": len(cible),
                                   "meme_taille": len(cible) == len(projet["binaire"]),
                                   "base": damos_bib.base_cible(DATA_DIR, projet, sha),
-                                  "forme": damos_bib.info_cible(DATA_DIR, sha).get("forme", "bin")},
+                                  "forme": damos_bib.info_cible(DATA_DIR, sha).get("forme", "bin"),
+                                  "demande": damos_bib.demande_liee(DATA_DIR, sha)},
                         "source": projet["source"],
                         "bilan": recherche.bilan(resultats), "lignes": damos_bib.lignes(projet, resultats, modifs, cible),
                         "dossiers": damos_bib.dossiers_utilises(projet),
@@ -3316,6 +3322,98 @@ def damos_reporter(ident):
         return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "modifs": _damos_modifs(ident, sha)} | fait)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
+
+
+# --- Damos et fileservice : ouvrir le fichier d'une demande dans l'éditeur, y livrer le fichier retouché ---
+
+def _damos_depuis_demande(origine, d, contenu):
+    """Dépose l'original d'une demande comme fichier à modifier, retient d'où il vient et dit quels Damos lui ressemblent."""
+    if not _damos_autorise():
+        return _damos_refus()
+    if contenu is None:
+        return jsonify({"error": "Fichier d'origine introuvable."}), 404
+    try:
+        sha = damos_bib.deposer_cible(DATA_DIR, contenu)
+        lien = {"origine": origine, "did": int(d["id"]), "numero": d.get("numero") or "", "societe": d.get("societe") or "",
+                "fichier_nom": d.get("fichier_nom") or "original.bin",
+                "prestations": " + ".join(z["nom"] for z in d.get("lignes") or [] if z.get("credits", 0) > 0)}
+        damos_bib.lier_demande(DATA_DIR, sha, lien)
+        return jsonify({"cible": {"sha": sha, "nom": lien["fichier_nom"]}, "demande": lien, "damos": damos_bib.reconnaitre(DATA_DIR, sha)})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/fs/demandes/<int:did>/damos", methods=["POST"])
+def fs_damos(did):
+    d, err = _fs_demande(did)
+    return err or _damos_depuis_demande("fs", d, _fs_original_bytes(d))
+
+
+@app.route("/enligne/demandes/<int:did>/damos", methods=["POST"])
+def enligne_damos(did):
+    def faire():
+        c = _enligne_client()
+        return _damos_depuis_demande("enligne", c.demande(did), c.original(did))
+    return _enligne(faire)
+
+
+def _nom_modifie(nom):
+    """« client.bin » → « client_modifie.bin » : le nom du fichier retouché rendu au client."""
+    base, ext = os.path.splitext(re.split(r"[\\/]", nom or "")[-1])
+    return (base or "fichier") + "_modifie" + (ext if re.fullmatch(r"\.[A-Za-z0-9]{1,8}", ext) else ".bin")
+
+
+@app.route("/damos/<ident>/modifs/livrer", methods=["POST"])
+def damos_livrer(ident):
+    """Livre le fichier retouché et préparé dans la demande d'où vient le fichier à modifier. Le client est prévenu.
+
+    Une alerte du contrôle avant envoi, ou des checksums que l'outil n'a pas pu corriger, demandent une confirmation
+    (« confirme ») : la réponse 409 dit quoi. Sans checksums corrigés, la note visible du client le dit."""
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    sha = request.args.get("cible") or ""
+    try:
+        lien = damos_bib.demande_liee(DATA_DIR, sha)
+        if not lien:
+            raise damos_bib.ErreurDamos("Ce fichier ne vient pas d'une demande : télécharge le fichier modifié et livre-le depuis la demande.")
+        prepare = damos_bib.preparation(DATA_DIR, ident, sha)
+        if not prepare:
+            raise damos_bib.ErreurDamos("Prépare d'abord le fichier modifié (une retouche a peut-être été faite depuis).")
+        contenu = damos_bib.fichier_modifie(DATA_DIR, ident, sha)
+        controle = damos_bib.controler(DATA_DIR, ident, sha, None, lien["fichier_nom"])
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+    pret = bool(prepare["checksum"].get("pret")) or prepare["checksum"].get("statut") == "ok"
+    a_confirmer = []
+    if controle["alertes"]:
+        a_confirmer.append("Le contrôle avant envoi relève " + " ; ".join(f"{x['titre']} : {x['detail']}" for x in controle["points"] if x["niveau"] == "alerte"))
+    if not pret:
+        a_confirmer.append("Les checksums ne sont pas corrigés par l'outil. " + (prepare["checksum"].get("note") or ""))
+    if a_confirmer and not b.get("confirme"):
+        return jsonify({"a_confirmer": a_confirmer, "attentions": controle["attentions"], "alertes": controle["alertes"]}), 409
+    note = str(b.get("note") or "").strip()[:300]
+    if not pret:
+        note = (note + " — " if note else "") + "Checksums à corriger à l'écriture."
+    nom = _nom_modifie(lien["fichier_nom"])
+    if lien["origine"] == "fs":
+        d, err = _fs_demande(lien["did"])
+        if err:
+            return err
+        try:
+            version = demandes.livrer(FS_DB, FS_FILES, d["id"], nom, contenu, note)
+        except comptes.ErreurCompte as e:
+            return jsonify({"error": str(e)}), 400
+        mail = _fs_prevenir(d, "fichier_pret", version=f" (version {version})" if version > 1 else "")
+    else:
+        try:
+            r = _enligne_client().livrer(lien["did"], nom, contenu, note, _auteur_nom())
+        except passerelle.ErreurPasserelle as e:
+            return jsonify({"error": str(e)}), 400
+        version, mail = r.get("version"), r.get("mail")
+    return jsonify({"ok": True, "version": version, "mail": mail, "nom": nom, "demande": f"{lien['numero']} · {lien['societe']}",
+                    "cellules": prepare.get("cellules"), "cartes": prepare.get("cartes"), "checksum": prepare["checksum"].get("statut"),
+                    "alertes": controle["alertes"]})
 
 
 @app.route("/damos/<ident>/controle", methods=["POST"])

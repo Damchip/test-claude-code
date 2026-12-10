@@ -3,6 +3,17 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.81.0
+**Damos et fileservice : de la demande à l'éditeur, et la livraison en retour**
+- Bouton **Éditeur Damos** dans la fiche d'une demande (onglets *Fileservice* et *En ligne*) : le fichier du client
+  s'ouvre dans l'onglet Damos, le Damos qui lui correspond est désigné et choisi, les cartes sont recherchées.
+- L'onglet Damos rappelle la demande d'où vient le fichier, avec *Retour à la demande*.
+- **Livrer dans la demande**, une fois le fichier préparé : contrôle avant envoi refait, confirmation demandée en
+  cas d'alerte ou de checksums non corrigés, note au client complétée, client prévenu comme pour toute livraison.
+- Sur le PC de l'atelier, une demande de l'outil en ligne se livre par la passerelle.
+- Journal : « Livraison (éditeur Damos) ».
+- L'onglet Damos n'affiche plus une réponse arrivée trop tard (autre Damos choisi entre-temps).
+
 ## v1.80.0
 **Onglet Damos : contrôle avant envoi**
 - *Contrôler avant envoi* : axes (modifiés, ou plus croissants), valeurs en butée, écarts de plus de 50 %, changements
