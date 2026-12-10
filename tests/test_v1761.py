@@ -134,6 +134,10 @@ class PourcentageTests(Socle):
         self.assertEqual(damos_bib._facon_proposee([2.0, 4.0, 6.0], [3.0, 5.0, 6.0], [2.5, 4.0, -6.0]), "pct")
         self.assertEqual(damos_bib._facon_proposee([2.0, 4.0, 6.0], [3.0, 5.0, 6.0], [2.5, 4.0, -6.0], partout=True), "ecart")
         self.assertEqual(damos_bib._facon_proposee([0.0, 4.0], [3.0, 5.0]), "ecart")
+        self.assertEqual(damos_bib._facon_proposee([0.3, 40.0], [1.8, 40.0]), "ecart")       # tout près de zéro : +1,5 ferait « +500 % »
+        self.assertEqual(damos_bib._facon_proposee([10.0, 40.0], [11.0, 44.0]), "pct")
+        self.assertEqual(damos_bib._facon_proposee([-10.0, -40.0], [-11.0, -44.0]), "pct")
+        self.assertEqual(damos_bib._facon_proposee([14.35], [9.8]), "pct")                   # une valeur seule
         self.assertEqual(damos_bib._facon_proposee([None, 4.0], [3.0, 5.0]), "pct")
         # sur un fichier : la cellule 0 passe sous zéro dans l'ORI du travail
         ori, mod = bytearray(self.oriA), bytearray(damos_bib.lire_cible(self.d, self.shaM))
@@ -332,7 +336,6 @@ class RoutesTests(unittest.TestCase):
         for attendu in ("function dmFaconReport(x)", 'class="dm-rep-facon"', "modes, cartes", "x.pct_min", "relu sur tes axes", "axes_travail:", 'data-propose="${x.facon}"'):
             self.assertIn(attendu, js)
         self.assertLess(js.index('<option value="auto">la façon proposée'), js.index('<option value="ecart">le même écart'))   # la façon proposée d'abord
-        self.assertEqual(self.o.APP_VERSION, "1.76.1")
 
 
 if __name__ == "__main__":

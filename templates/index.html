@@ -693,6 +693,19 @@
           </div>
           <div id="dm_rep_plan"></div>
         </details>
+        <details id="dm_appris_bloc" class="dm-report hidden">
+          <summary>Ce que la base de solutions apprend à ce Damos <span id="dm_appris_resume" class="muted small"></span></summary>
+          <p class="muted small">Les fiches de ta base gardent l'ORI et le MOD de chaque travail. Passées dans ce Damos, elles disent quelles cartes une
+            prestation touche d'habitude, et de combien : c'est ta liste de départ pour le fichier suivant. Seules les fiches Stage 1, E85 / Flexfuel,
+            Vmax off et DTC off sont lues. Tout reste sur ce PC.</p>
+          <div class="patch-row">
+            <button id="dm_appris_chercher" class="ghost" type="button">Chercher les fiches de ce calculateur</button>
+            <button id="dm_appris_lancer" class="hidden" type="button">Apprendre</button>
+            <button id="dm_appris_stop" class="ghost sm hidden" type="button">Arrêter</button>
+            <span id="dm_appris_out" class="muted small"></span>
+          </div>
+          <div id="dm_appris_bilan"></div>
+        </details>
         <div id="dm_modifs" class="dm-modifs hidden"></div>
         <div id="dm_filtres" class="patch-row dm-filtres hidden">
           <input type="search" id="dm_q" placeholder="Chercher : nom, description (plusieurs mots : advance lambda) ou adresse, même incomplète (F362F0, f362, 0x7362F0)" autocomplete="off">
@@ -706,6 +719,7 @@
             <option value="introuvable">Introuvables</option><option value="retouche">Retouchées</option><option value="autre">Différentes de l'autre fichier</option>
           </select></label>
           <label>Dossier <select id="dm_dossier"></select></label>
+          <label id="dm_appris_wrap" class="hidden" title="Les cartes que les fiches de ta base touchent pour cette prestation, de la plus à la moins fréquente">Prestation apprise <select id="dm_appris_type"></select></label>
           <label id="dm_winols_wrap" class="dm-case hidden" title="WinOLS ajoute l'adresse de base de la mémoire à la position dans le fichier">
             <input type="checkbox" id="dm_winols"> Adresses comme dans WinOLS <span id="dm_winols_base" class="muted small"></span></label>
           <a id="dm_csv" class="btn ghost sm" href="#">Exporter la liste (CSV)</a>

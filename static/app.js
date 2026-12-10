@@ -4598,7 +4598,7 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false };
 const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
@@ -4710,7 +4710,8 @@ async function loadDamos(garder) {
 
 async function dmChoisir() {
   DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.modifs = null; DM.prepare = null; DM.sel = null;
-  DM.confirmees = new Set(); DM.autre = null; DM.report = null; dmBandeau(); dmComparaison();
+  DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.appris = null; DM.apprisTrouvees = null; dmBandeau(); dmComparaison();
+  $("#dm_appris_out").textContent = ""; $("#dm_appris_lancer").classList.add("hidden");
   $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
   $("#dm_seul").classList.add("hidden");
   const m = DM.liste.find(x => x.id === DM.id);
@@ -4721,7 +4722,92 @@ async function dmChoisir() {
   try {
     const d = await dmJSON(`/damos/${DM.id}/cartes`);
     dmAfficher(d);
+    dmApprisCharger();
   } catch (e) { $("#dm_liste").innerHTML = ""; $("#dm_out").textContent = e.message; }
+}
+
+/* ----- Ce que la base de solutions apprend à ce Damos (PC de l'atelier uniquement) ----- */
+const dmPct = v => (v > 0 ? "+" : "") + (+v.toFixed(Math.abs(v) < 10 ? 1 : 0)) + " %";
+const dmSigne = v => v == null ? "—" : (v > 0 ? "+" : "") + (+v.toFixed(4));
+
+async function dmApprisCharger() {
+  const id = DM.id;
+  DM.appris = null; DM.apprisTrouvees = null; dmApprisAfficher();
+  try {
+    const d = await dmJSON(`/damos/${id}/appris`);
+    if (id === DM.id) { DM.appris = d; dmApprisAfficher(); }
+  } catch (e) { /* en ligne ou Damos illisible : le bloc reste caché */ }
+}
+
+/* La prestation choisie dans le filtre : ses cartes (i → ce que les fiches en disent) et son nombre de fiches. */
+function dmApprisChoix() {
+  const t = DM.appris && DM.appris.types.find(x => x.type === $("#dm_appris_type").value);
+  DM.apprisCartes = t ? new Map(t.cartes.map(c => [c.i, c])) : null;
+  DM.apprisFiches = t ? t.fiches.length : 0;
+}
+
+function dmApprisTexte(c) {
+  const ecart = c.ecart_min === c.ecart_max ? dmSigne(c.ecart_min) : `${dmSigne(c.ecart_min)} à ${dmSigne(c.ecart_max)}`;
+  return c.pct_med == null ? ecart : (dmPct(c.pct_min) === dmPct(c.pct_max) ? dmPct(c.pct_med) : `${dmPct(c.pct_min)} à ${dmPct(c.pct_max)}, médiane ${dmPct(c.pct_med)}`);
+}
+
+function dmApprisAfficher() {
+  const d = DM.appris, ok = !!(d && d.disponible && DM.id);
+  $("#dm_appris_bloc").classList.toggle("hidden", !ok);
+  const types = ok ? d.types : [], sel = $("#dm_appris_type"), avant = sel.value;
+  $("#dm_appris_wrap").classList.toggle("hidden", !types.length);
+  sel.innerHTML = '<option value="">—</option>' + types.map(t => `<option value="${esc(t.type)}">${esc(t.type)} (${t.fiches.length} fiche${t.fiches.length > 1 ? "s" : ""})</option>`).join("");
+  sel.value = types.some(t => t.type === avant) ? avant : "";
+  dmApprisChoix();
+  if (!ok) return;
+  const n = types.reduce((a, t) => a + t.fiches.length, 0);
+  $("#dm_appris_resume").textContent = n ? `— ${n} fiche${n > 1 ? "s" : ""} apprise${n > 1 ? "s" : ""}` : "";
+  $("#dm_appris_bilan").innerHTML = types.map(t => {
+    const toutes = t.cartes.filter(c => c.fiches === t.fiches.length).length;
+    return `<div class="dm-appris-type"><b>${esc(t.type)}</b> — ${t.fiches.length} fiche${t.fiches.length > 1 ? "s" : ""} · ${t.cartes.length} carte${t.cartes.length > 1 ? "s" : ""} touchée${t.cartes.length > 1 ? "s" : ""}`
+      + (t.fiches.length > 1 ? `, dont ${toutes} dans toutes les fiches` : "")
+      + ` <button type="button" class="ghost sm" data-appris-voir="${esc(t.type)}">Voir ces cartes dans la liste</button>
+      <details><summary class="muted small">Les fiches</summary><table class="dm-table dm-rep-table"><tbody>`
+      + t.fiches.map(f => `<tr><td>${esc(f.label)}</td><td class="muted small">${esc(f.version || "")}</td><td>${f.cartes} carte${f.cartes > 1 ? "s" : ""}`
+        + `${f.hors_cartes ? ` <span class="muted small" title="Octets que le MOD change hors des cartes retrouvées : checksums, zones que le Damos ne décrit pas">· ${f.hors_cartes} octets hors des cartes</span>` : ""}`
+        + `${f.non_comparees ? ` <span class="muted small">· ${f.non_comparees} cartes non retrouvées dans son ORI</span>` : ""}</td>
+        <td><button type="button" class="ghost sm" data-appris-reporter="${f.id}" ${DM.cible ? "" : 'disabled title="Dépose d\'abord le fichier à modifier"'}>Reporter ce travail</button>
+          <button type="button" class="ghost sm" data-appris-oublier="${f.id}">Oublier</button></td></tr>`).join("")
+      + "</tbody></table></details></div>";
+  }).join("") + (n ? '<div><button type="button" class="ghost sm" id="dm_appris_tout_oublier">Tout oublier pour ce Damos</button></div>' : "");
+}
+
+async function dmApprisChercher() {
+  const out = $("#dm_appris_out");
+  out.textContent = "Lecture des fiches de la base…"; $("#dm_appris_chercher").disabled = true; $("#dm_appris_lancer").classList.add("hidden");
+  try {
+    const d = await postJSON(`/damos/${DM.id}/appris/chercher`, {});
+    DM.apprisTrouvees = d.fiches;
+    const a_faire = d.fiches.filter(f => !f.appris).length, e = d.ecartees;
+    out.innerHTML = `<b>${d.fiches.length} fiche${d.fiches.length > 1 ? "s" : ""}</b> de ce calculateur (${d.fiches.length - a_faire} déjà apprise${d.fiches.length - a_faire > 1 ? "s" : ""}, ${a_faire} à apprendre)`
+      + ` · laissées de côté : ${e.type} d'une autre prestation, ${e.autre_calculateur} d'un autre calculateur, ${e.fichiers} sans ORI ou MOD sur ce PC`;
+    $("#dm_appris_lancer").textContent = `Apprendre ${a_faire > 1 ? `les ${a_faire} fiches` : "la fiche"}`;
+    $("#dm_appris_lancer").classList.toggle("hidden", !a_faire);
+  } catch (e) { out.textContent = e.message; }
+  $("#dm_appris_chercher").disabled = false;
+}
+
+async function dmApprisLancer() {
+  const liste = (DM.apprisTrouvees || []).filter(f => !f.appris), out = $("#dm_appris_out"), id = DM.id, echecs = [];
+  DM.apprisStop = false;
+  $("#dm_appris_lancer").classList.add("hidden"); $("#dm_appris_stop").classList.remove("hidden"); $("#dm_appris_chercher").disabled = true;
+  let faites = 0;
+  for (const f of liste) {
+    if (DM.apprisStop || id !== DM.id) break;
+    out.textContent = `Fiche ${faites + echecs.length + 1} sur ${liste.length} : ${f.label}… (jusqu'à une demi-minute si la version du logiciel est différente)`;
+    try { await postJSON(`/damos/${id}/appris/${f.id}`, {}); f.appris = true; faites++; }
+    catch (e) { echecs.push(`${f.label} : ${e.message}`); }
+  }
+  $("#dm_appris_stop").classList.add("hidden"); $("#dm_appris_chercher").disabled = false;
+  if (id !== DM.id) return;
+  out.innerHTML = `<b>${faites} fiche${faites > 1 ? "s" : ""} apprise${faites > 1 ? "s" : ""}</b>` + (DM.apprisStop ? " · arrêté" : "")
+    + (echecs.length ? ` · ${echecs.length} non lue${echecs.length > 1 ? "s" : ""} : ${esc(echecs.slice(0, 3).join(" ; "))}${echecs.length > 3 ? "…" : ""}` : "");
+  try { DM.appris = await dmJSON(`/damos/${id}/appris`); dmApprisAfficher(); dmFiltrer(); } catch (e) { out.textContent = e.message; }
 }
 
 function dmMeta(m, n) {
@@ -4782,7 +4868,7 @@ function dmBilan() {
 
 function dmFiltrer() {
   const mots = dmNorm($("#dm_q").value).split(/\s+/).filter(Boolean).map(m => ({ m, adr: dmAdresses(m), approches: dmApproches(m) }));
-  const type = $("#dm_type").value, statut = $("#dm_statut").value, dossier = $("#dm_dossier").value;
+  const type = $("#dm_type").value, statut = $("#dm_statut").value, dossier = $("#dm_dossier").value, appris = DM.apprisCartes;
   const exacts = [], parAdresse = [], parAdresseFichier = [], approchants = [];
   let masques = 0;
   for (let k = 0; k < DM.lignes.length; k++) {
@@ -4798,9 +4884,10 @@ function dmFiltrer() {
     if (!garde) continue;
     if ((type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type)
       || (statut === "autre" ? !(DM.autre && DM.autre.diff.has(l[DM_C.i])) : statut === "retouche" ? !l[DM_C.retouches] : statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
-      || (dossier && !l[DM_C.dossiers].includes(+dossier))) { masques++; continue; }
+      || (dossier && !l[DM_C.dossiers].includes(+dossier)) || (appris && !appris.has(l[DM_C.i]))) { masques++; continue; }
     (approche ? approchants : adresse === 2 ? parAdresseFichier : adresse ? parAdresse : exacts).push(l);
   }
+  if (appris) exacts.sort((x, y) => appris.get(y[DM_C.i]).fiches - appris.get(x[DM_C.i]).fiches);   // les cartes les plus souvent touchées d'abord
   parAdresse.sort((x, y) => x[DM_C.adrDamos] - y[DM_C.adrDamos]);                // dans l'ordre des adresses, comme dans WinOLS
   parAdresseFichier.sort((x, y) => x[DM_C.adr] - y[DM_C.adr]);                   // puis celles que l'adresse désigne dans le fichier
   const total = exacts.length + parAdresse.length + parAdresseFichier.length + approchants.length;
@@ -4812,11 +4899,12 @@ function dmFiltrer() {
   $("#dm_count").innerHTML = compte;
   const avecCible = !!DM.cible;
   $("#dm_liste").innerHTML = out.length ? `<table class="dm-table"><thead><tr><th>Nom</th><th>Description</th><th>Forme</th><th>Unité</th>
-      <th>Adresse Damos</th>${avecCible ? "<th>Adresse fichier</th><th>Résultat</th>" : ""}</tr></thead><tbody>` + out.map(l => {
-    const st = DM_STATUTS[l[DM_C.statut]];
+      <th>Adresse Damos</th>${avecCible ? "<th>Adresse fichier</th><th>Résultat</th>" : ""}${appris ? "<th>Dans ta base</th>" : ""}</tr></thead><tbody>` + out.map(l => {
+    const st = DM_STATUTS[l[DM_C.statut]], ap = appris && appris.get(l[DM_C.i]);
     return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td><td>${esc(l[DM_C.desc])}</td>
       <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmAdr(l[DM_C.adrDamos])}</td>`
-      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}${DM.autre && DM.autre.diff.has(l[DM_C.i]) ? ` <span class="badge dm-autre-pastille" title="Cellules différentes dans l'autre fichier">≠ ${DM.autre.diff.get(l[DM_C.i]).cellules}</span>` : ""}</td>` : "") + "</tr>";
+      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}${DM.autre && DM.autre.diff.has(l[DM_C.i]) ? ` <span class="badge dm-autre-pastille" title="Cellules différentes dans l'autre fichier">≠ ${DM.autre.diff.get(l[DM_C.i]).cellules}</span>` : ""}</td>` : "")
+      + (ap ? `<td class="dm-appris"><span class="badge ${ap.fiches === DM.apprisFiches ? "ok" : ""}" title="Nombre de fiches de cette prestation qui touchent cette carte">${ap.fiches} / ${DM.apprisFiches}</span> <span class="muted small" title="Ce que les fiches y changent (${ap.cellules} cellule${ap.cellules > 1 ? "s" : ""} en médiane)">${dmApprisTexte(ap)}</span></td>` : "") + "</tr>";
   }).join("") + "</tbody></table>" : "";
 }
 
@@ -4866,6 +4954,7 @@ function dmComparaison() {
   $("#dm_report_bloc").classList.toggle("hidden", !DM.cible);
   if (!DM.cible || !DM.report) { DM.report = null; $("#dm_rep_plan").innerHTML = ""; $("#dm_rep_out").textContent = ""; }
   $("#dm_comparer_fin").classList.toggle("hidden", !DM.autre);
+  dmApprisAfficher();                                   // « Reporter ce travail » n'est offert qu'avec un fichier à modifier
   const out = $("#dm_comparer_out");
   if (!DM.autre) { out.textContent = ""; return; }
   const b = DM.autre.bilan, n = b.differentes.length;
@@ -5221,6 +5310,32 @@ if ($("#dm_sel")) {
     } catch (e) { out.textContent = e.message; }
     $("#dm_comparer").disabled = false;
   };
+  $("#dm_appris_chercher").onclick = dmApprisChercher;
+  $("#dm_appris_lancer").onclick = dmApprisLancer;
+  $("#dm_appris_stop").onclick = () => { DM.apprisStop = true; };
+  $("#dm_appris_type").onchange = () => { dmApprisChoix(); dmFiltrer(); };
+  $("#dm_appris_bilan").addEventListener("click", async e => {
+    const b = e.target.dataset, out = $("#dm_appris_out");
+    if (b.apprisVoir) {
+      $("#dm_appris_type").value = b.apprisVoir; $("#dm_q").value = ""; $("#dm_type").value = ""; $("#dm_statut").value = ""; $("#dm_dossier").value = "";
+      dmApprisChoix(); dmFiltrer(); $("#dm_filtres").scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (b.apprisReporter && DM.cible) {
+      const fd = new FormData(); fd.append("fiche", b.apprisReporter);
+      out.textContent = "Lecture de l'ORI et du MOD de la fiche…"; e.target.disabled = true;
+      try {
+        DM.report = await dmJSON(`/damos/${DM.id}/report?cible=${DM.cible.sha}`, { method: "POST", body: fd });
+        out.textContent = ""; $("#dm_report_bloc").open = true; dmPlanReport(); $("#dm_report_bloc").scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (err) { out.textContent = err.message; }
+      e.target.disabled = false;
+    } else if (b.apprisOublier || e.target.id === "dm_appris_tout_oublier") {
+      if (e.target.id === "dm_appris_tout_oublier" && !confirm("Oublier tout ce que la base a appris à ce Damos ? Les fiches de la base ne sont pas touchées.")) return;
+      try {
+        const d = await postJSON(`/damos/${DM.id}/appris/oublier`, b.apprisOublier ? { id: +b.apprisOublier } : {});
+        DM.appris = { disponible: true, types: d.types }; DM.apprisTrouvees = null; $("#dm_appris_lancer").classList.add("hidden"); out.textContent = "";
+        dmApprisAfficher(); dmFiltrer();
+      } catch (err) { out.textContent = err.message; }
+    }
+  });
   $("#dm_rep_voir").onclick = async () => {
     const ori = $("#dm_rep_ori").files[0], mod = $("#dm_rep_mod").files[0], out = $("#dm_rep_out");
     if (!ori || !mod) { out.textContent = "Choisis l'ORI et le MOD du travail."; return; }

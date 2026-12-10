@@ -3,6 +3,19 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.77.0
+**Onglet Damos : apprendre de la base de solutions (PC de l'atelier)**
+- *Ce que la base de solutions apprend à ce Damos* : les fiches dont l'ORI est du calculateur du Damos sont passées
+  dedans, ORI et MOD ; l'outil retient les cartes nommées que chaque travail change.
+- Bilan par prestation : nombre de fiches, cartes touchées, et combien le sont dans toutes les fiches.
+- Filtre **Prestation apprise** dans la liste : les cartes touchées, les plus fréquentes d'abord, avec « n / N fiches »
+  et ce qu'elles y changent. Avec un fichier à modifier, c'est la liste de départ.
+- *Reporter ce travail* depuis une fiche apprise : le report s'ouvre avec son ORI et son MOD.
+- Seules les fiches Stage 1, E85 / Flexfuel, Vmax off et DTC off sont lues ; une fiche qui mêle une autre prestation
+  est laissée de côté en entier.
+- Rien de tout cela n'existe en ligne : les routes y sont fermées, la base n'y est pas lue.
+- Report : l'écart est aussi proposé quand une valeur changée est tout près de zéro (un pourcentage n'y dit rien).
+
 ## v1.76.1
 **Onglet Damos, report d'un travail : le pourcentage quand la carte diffère**
 - Une carte qui **diffère** de l'ORI du travail reçoit désormais le **pourcentage** du travail appliqué à tes valeurs,

@@ -459,6 +459,29 @@ Le report s'écrit comme des retouches de l'éditeur : tu le relis carte par car
 l'annuler, et ton fichier déposé n'est pas modifié. Reporter deux fois ne cumule pas. Les octets que le MOD change
 **hors des cartes retrouvées** (checksums, zones non décrites) ne sont pas reportés ; leur nombre est indiqué.
 
+### Apprendre de la base de solutions
+
+*Sur le PC de l'atelier uniquement* : la base de solutions ne va pas en ligne, et ce qui en est appris non plus (gardé
+dans `data/damos/`). Le Damos doit donc être importé aussi sur le PC.
+
+Chaque fiche de la base garde l'ORI et le MOD d'un travail. Ouvre *Ce que la base de solutions apprend à ce Damos* :
+
+1. *Chercher les fiches de ce calculateur* : l'outil garde les fiches dont l'ORI contient assez de repères du Damos
+   (même calculateur, même logiciel ou autre version) et dit combien sont laissées de côté, et pourquoi ;
+2. *Apprendre* : l'ORI et le MOD de chaque fiche passent dans le Damos (jusqu'à une demi-minute par fiche si la version
+   du logiciel est différente ; tu peux arrêter et reprendre) ;
+3. le bilan donne, par prestation, le nombre de fiches et de cartes touchées. *Voir ces cartes dans la liste* filtre la
+   liste sur ces cartes, les plus souvent touchées d'abord, avec une colonne **Dans ta base** : « 5 / 6 » fiches, et ce
+   qu'elles y changent (pourcentage, ou écart pour une carte autour de zéro).
+
+Avec un fichier à modifier déposé, cette liste est ta **liste de départ** : chaque carte s'ouvre dans l'éditeur, à
+l'adresse retrouvée dans ton fichier. *Reporter ce travail*, à côté d'une fiche, ouvre le report (ci-dessus) avec
+l'ORI et le MOD de cette fiche, sans avoir à les rechercher sur le disque.
+
+Seules les fiches des prestations du catalogue sont lues : **Stage 1, E85 / Flexfuel, Vmax off, DTC off**. Une fiche
+qui en mêle une autre est laissée de côté, en entier. Une fiche dont le fichier a changé depuis est réapprise à la
+recherche suivante. *Oublier* retire ce qu'une fiche a appris, sans toucher à la base.
+
 ### Éditeur
 
 Une fois le fichier à modifier déposé, la fiche d'une carte **retrouvée** devient modifiable :

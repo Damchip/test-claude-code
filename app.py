@@ -26,6 +26,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from matcher import ai, atelier, batch, import_complet, db, dossiers as dos, engine, extract, importer, maps as mapsmod, pack as packmod, patch as pmod
 import catalogue
 import comptes
+import damos_appris
 import damos_bib
 import demandes
 import equipe
@@ -51,7 +52,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.76.1"
+APP_VERSION = "1.77.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3276,18 +3277,25 @@ def damos_report(ident):
     if not _damos_autorise():
         return _damos_refus()
     ori, mod = request.files.get("ori"), request.files.get("mod")
-    if not ori or not mod:
+    fiche = (request.form.get("fiche") or "").strip()          # une fiche apprise de la base de solutions (PC de l'atelier)
+    if not fiche and (not ori or not mod):
         return jsonify({"error": "Choisis l'ORI et le MOD du travail à reporter."}), 400
     sha = request.args.get("cible") or ""
     try:
-        sha_ori, sha_mod = damos_bib.deposer_cible(DATA_DIR, ori.read()), damos_bib.deposer_cible(DATA_DIR, mod.read())
+        if fiche:
+            if PROD or not fiche.isdigit():
+                raise damos_bib.ErreurDamos("La base de solutions ne se lit que sur le PC de l'atelier.")
+            sha_ori, sha_mod, label = damos_appris.fichiers_fiche(DB_PATH, DATA_DIR, ident, int(fiche))
+            nom_ori, nom_mod = f"ORI de « {label} »"[:200], f"MOD de « {label} »"[:200]
+        else:
+            sha_ori, sha_mod = damos_bib.deposer_cible(DATA_DIR, ori.read()), damos_bib.deposer_cible(DATA_DIR, mod.read())
+            nom_ori, nom_mod = os.path.basename(ori.filename or "")[:200], os.path.basename(mod.filename or "")[:200]
         if sha_ori == sha_mod:
             raise damos_bib.ErreurDamos("L'ORI et le MOD sont le même fichier : il n'y a rien à reporter.")
         plan = damos_bib.plan_report(DATA_DIR, ident, sha, sha_ori, sha_mod)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"ori": {"sha": sha_ori, "nom": os.path.basename(ori.filename or "")[:200]},
-                    "mod": {"sha": sha_mod, "nom": os.path.basename(mod.filename or "")[:200]}} | plan)
+    return jsonify({"ori": {"sha": sha_ori, "nom": nom_ori}, "mod": {"sha": sha_mod, "nom": nom_mod}} | plan)
 
 
 @app.route("/damos/<ident>/report/appliquer", methods=["POST"])
@@ -3300,6 +3308,59 @@ def damos_reporter(ident):
     try:
         fait = damos_bib.reporter(DATA_DIR, ident, sha, b.get("ori") or "", b.get("mod") or "", b.get("cartes"), b.get("mode") or damos_bib.MODE_PROPOSE, b.get("modes"))
         return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "modifs": _damos_modifs(ident, sha)} | fait)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+# --- ce que la base de solutions apprend à un Damos (PC de l'atelier : la base ne va pas en ligne) ---
+
+def _appris_refus():
+    return jsonify({"error": "La base de solutions ne se lit que sur le PC de l'atelier : rien n'en est appris en ligne."}), 403
+
+
+@app.route("/damos/<ident>/appris")
+def damos_appris_bilan(ident):
+    """Ce que ce Damos a appris : par prestation, les fiches lues et les cartes qu'elles touchent."""
+    if PROD or not _damos_autorise():
+        return jsonify({"disponible": False, "types": []})
+    try:
+        return jsonify({"disponible": True} | damos_appris.bilan(DATA_DIR, ident, damos_bib.charger(DATA_DIR, ident)))
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/appris/chercher", methods=["POST"])
+def damos_appris_chercher(ident):
+    """Les fiches de la base (prestations du catalogue) dont l'ORI est du calculateur de ce Damos."""
+    if PROD:
+        return _appris_refus()
+    try:
+        return jsonify(damos_appris.candidates(DB_PATH, DATA_DIR, ident))
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/appris/<int:sol_id>", methods=["POST"])
+def damos_appris_fiche(ident, sol_id):
+    """Apprend d'une fiche : son ORI et son MOD passés dans le Damos."""
+    if PROD:
+        return _appris_refus()
+    try:
+        f = damos_appris.apprendre(DB_PATH, DATA_DIR, ident, sol_id)
+        return jsonify({"ok": True, "id": f["id"], "label": f["label"], "type": f["type"], "cartes": len(f["cartes"])})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/appris/oublier", methods=["POST"])
+def damos_appris_oublier(ident):
+    if PROD:
+        return _appris_refus()
+    b = request.get_json(silent=True) or {}
+    try:
+        damos_bib.fiche(DATA_DIR, ident)
+        damos_appris.oublier(DATA_DIR, ident, b.get("id") if isinstance(b.get("id"), int) else None)
+        return jsonify({"ok": True} | damos_appris.bilan(DATA_DIR, ident, damos_bib.charger(DATA_DIR, ident)))
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
 

@@ -229,7 +229,7 @@ def charger(data_dir, ident):
 
 def supprimer(data_dir, ident):
     fiche(data_dir, ident)
-    for ext in (".meta.json", ".json.gz", ".bin.gz", ".empreinte.json"):
+    for ext in (".meta.json", ".json.gz", ".bin.gz", ".empreinte.json", ".appris.json"):
         try:
             os.remove(_chemin(data_dir, ident, ext))
         except OSError:
@@ -503,6 +503,7 @@ def _octets_differents(projet, a, b, resultats):
 # --- reporter un travail (ORI + MOD d'un autre fichier) sur le fichier à modifier -------------------
 
 MODES_REPORT = ("ecart", "pct", "valeur")
+PRES_DE_ZERO = 0.05          # part de la plus grande valeur d'une carte en dessous de laquelle un pourcentage ne dit plus rien
 MODE_PROPOSE = "auto"        # la façon proposée par le plan pour chaque carte : le pourcentage, ou l'écart autour de zéro
 
 
@@ -575,12 +576,16 @@ def _pourcentages(o, m):
 
 
 def _facon_proposee(o, m, b=None, partout=False):
-    """« pct », ou « ecart » quand un pourcentage n'a pas de sens pour ce travail : une cellule changée part de zéro,
+    """« pct », ou « ecart » quand un pourcentage n'a pas de sens pour ce travail : une cellule changée part de zéro
+    ou de tout près (moins de PRES_DE_ZERO de la plus grande valeur de la carte : +1,5 sur 0,3 ferait « +500 % »),
     les cellules changées ne sont pas toutes du même côté de zéro (cartes de correction), ou les cellules du fichier à
     modifier (b — celles que le MOD change, ou toutes si `partout`) ne sont pas de ce côté-là."""
     change = [p is not None and q is not None and p != q for p, q in zip(o, m)]
     cotes = {(p > 0) - (p < 0) for p, ch in zip(o, change) if ch}
     if len(cotes) != 1 or 0 in cotes:
+        return "ecart"
+    plus_grande = max(abs(p) for p in o if p is not None)
+    if any(abs(p) < PRES_DE_ZERO * plus_grande for p, ch in zip(o, change) if ch):
         return "ecart"
     if b is not None:
         cote = cotes.pop()
