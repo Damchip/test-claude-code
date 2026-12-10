@@ -103,6 +103,8 @@ def importer(data_dir, fichier, contenu):
     meta = {"id": ident, "fichier": os.path.basename(fichier or "")[:200], "titre": titre(projet["infos"], fichier or ""),
             "infos": projet["infos"], "cartes": _par_type(projet["cartes"]), "hors_binaire": projet["hors_binaire"],
             "base": projet.get("base", 0),
+            "annoncees": projet.get("annoncees", 0), "lues": projet.get("lues", 0),
+            "ignorees": projet.get("ignorees", 0), "potentielles": projet.get("potentielles", 0),
             "taille_binaire": len(projet["binaire"]), "sha_binaire": hashlib.sha256(projet["binaire"]).hexdigest(),
             "gros_boutiste": projet["gros_boutiste"], "importe_le": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}"}
     corps = {"cartes": projet["cartes"], "dossiers": {str(k): v for k, v in projet["dossiers"].items()},
@@ -301,7 +303,8 @@ def detail(projet, i, cible=None, resultats=None):
             "base": projet.get("base", 0),
             "adresse": r["adresse"] if r else None, "statut": r["statut"] if r else "",
             "confiance": r["confiance"] if r else 0, "modifiee": bool(r and r["modifiee"]),
-            "axes": axes, "valeurs": v, "gros_boutiste": projet["gros_boutiste"]}
+            "axes": axes, "valeurs": v, "gros_boutiste": projet["gros_boutiste"],
+            "flottant": bool(c.get("flottant"))}
 
 
 def export_csv(projet, resultats=None, sep=";"):
@@ -324,7 +327,8 @@ def export_csv(projet, resultats=None, sep=";"):
     out = [sep.join(tete)]
     for i, c in enumerate(projet["cartes"]):
         r = resultats[i] if resultats else {}
-        ligne = [c["nom"], c["desc"], c["type"], c["cols"], c["rows"], c["taille"], "oui" if c["signe"] else "non",
+        ligne = [c["nom"], c["desc"], c["type"], c["cols"], c["rows"], c["taille"],
+                 "à virgule" if c.get("flottant") else "oui" if c["signe"] else "non",
                  c["unite"], f"{c['facteur']:g}", f"{c['decalage']:g}", hexa(c["adresse"]), hexa(r.get("adresse")),
                  damos.LIBELLES.get(r.get("statut"), ""), r.get("confiance", "") if r else "",
                  ("oui" if r.get("modifiee") else "non") if r and r.get("adresse") is not None else ""]

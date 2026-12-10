@@ -3,6 +3,20 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.72.4
+**Onglet Damos : les projets WinOLS au format 503 s'importent (Bosch EDC17…)**
+- Un projet récent répondait « format non reconnu » : WinOLS y écrit des enregistrements plus longs, précédés d'un
+  commentaire, avec des libellés sur les points d'axes. Le lecteur reconnaît maintenant les deux structures (formats
+  479 et 503) et les distingue tout seul.
+- **Valeurs à virgule** (cellules de 32 bits en nombres flottants) lues et affichées comme telles.
+- Second type de carte de WinOLS (type 5) pris en charge ; une carte d'un type ou d'un rangement inconnu est **ignorée
+  et comptée**, sans arrêter la lecture.
+- Les **cartes potentielles** (trouvées par WinOLS, sans nom) sont laissées de côté et comptées.
+- Sous le nom du Damos : nombre de cartes potentielles ou inconnues ignorées, et avertissement si la lecture s'est
+  arrêtée avant la fin de la liste annoncée par le projet.
+- L'ordre des octets suit ce que le projet note quand il n'y a pas assez d'axes pour le vérifier.
+- Listes de gros Damos (50 000 cartes) envoyées compressées : 1 Mo au lieu de 9.
+
 ## v1.72.3
 **Onglet Damos : le début d'adresse est reconnu dès les premiers chiffres**
 - `736`, `73` ou `f36` listent déjà les cartes dont l'adresse commence ainsi (la 1.72.2 attendait 4 chiffres : `736`

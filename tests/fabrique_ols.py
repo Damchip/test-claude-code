@@ -1,13 +1,22 @@
 """Fabrique de projets WinOLS (.ols) pour les tests : écrit un fichier dans la structure que matcher.ols sait lire.
 
-Aucun vrai projet n'est dans le dépôt (ils appartiennent à leurs auteurs) ; la lecture a été validée à la main sur un
-vrai projet « OLS 5.0 » de 35 000 enregistrements, et ces fichiers fabriqués en reproduisent chaque champ.
+Aucun vrai projet n'est dans le dépôt (ils appartiennent à leurs auteurs) ; la lecture a été validée à la main sur deux
+vrais projets « OLS 5.0 » — format 479 (35 000 enregistrements, gros-boutiste) et format 503 (51 000 enregistrements,
+petit-boutiste, nombres à virgule, commentaires, libellés d'axes) — et ces fichiers fabriqués en reproduisent les champs.
 """
 import random
 import struct
 
-PREFIXE = bytes.fromhex("02000000020000000000000000")
+MARQUEUR = b"\xff\xff\xff\xff"
 TYPES = {"hexdump": 1, "valeur": 2, "courbe": 3, "carte": 4}
+QUEUES = {479: 133, 503: 145}
+
+
+def _org(taille, gros_boutiste, flottant=False):
+    """Code de rangement de WinOLS : 1 = 8 bits, 2/3 = 16 bits gros/petit-boutiste, 4/5 = 32 bits, 6/7 = virgule."""
+    if flottant:
+        return 6 if gros_boutiste else 7
+    return {1: 1, 2: 2 if gros_boutiste else 3, 4: 4 if gros_boutiste else 5}.get(taille, 9)
 
 
 def _texte(t):
@@ -18,8 +27,9 @@ def _texte(t):
     return struct.pack("<i", len(b)) + b
 
 
-def _axe(axe):
-    """axe : None, {"adresse", "taille", "unite", "facteur"} (dans le binaire) ou {"valeurs": [...]} (fixes)."""
+def _axe(axe, gros_boutiste=True):
+    """axe : None, {"adresse", "taille", "unite", "facteur"} (dans le binaire) ou {"valeurs": [...]} (fixes).
+    "etiquettes" : libellés des points de l'axe ; "flottant" : valeurs à virgule dans le binaire."""
     axe = axe or {}
     fixes = struct.pack(f"<{len(axe['valeurs'])}f", *axe["valeurs"]) if "valeurs" in axe else b""
     source = 1 if "adresse" in axe else 4 if fixes else 0
@@ -27,46 +37,68 @@ def _axe(axe):
     return (_texte(axe.get("desc", -1 if not axe else "Conversion method")) + struct.pack("<3i", 2, 2, 0)
             + _texte(axe.get("unite", -1 if not axe else ""))
             + struct.pack("<2d", axe.get("facteur", 1.0), axe.get("decalage", 0.0))
-            + struct.pack("<5i", source, axe.get("adresse", 0), 7 if fixes else 2, taille, 10)
+            + struct.pack("<5i", source, axe.get("adresse", 0),
+                          7 if fixes else _org(taille, gros_boutiste, axe.get("flottant", False)), taille, 10)
             + bytes(14) + struct.pack("<i", axe.get("decimales", 0)) + b"\0"
             + struct.pack("<2i", len(fixes), 0) + fixes + struct.pack("<i", -1)
-            + _texte(axe.get("nom", "")) + bytes(8))
+            + _texte(axe.get("nom", "")) + struct.pack("<i", len(axe.get("etiquettes", ())))
+            + b"".join(_texte(e) + bytes(12) for e in axe.get("etiquettes", ())) + bytes(4))
 
 
-def enregistrement(c, taille_binaire, base=None):
+def enregistrement(c, taille_binaire, base=None, gros_boutiste=True, version_format=479):
     """Un enregistrement de carte. c : {nom, desc, type, cols, rows, taille, signe, unite, facteur, decalage,
-    decimales, adresse, dossier, x, y, hors_binaire}."""
+    decimales, adresse, dossier, x, y, hors_binaire, commentaire, flottant, genre, org}.
+
+    genre / org : pour écrire un type ou un rangement que l'outil ne connaît pas."""
     cols, rows, taille = c.get("cols", 1), c.get("rows", 1), c.get("taille", 1)
     adresse = c.get("adresse", 0)
     fin = adresse + cols * rows * taille
     hors = c.get("hors_binaire", False)
-    return (PREFIXE + _texte(c.get("desc", ""))
-            + struct.pack("<9i", 2, 2, 0, TYPES[c["type"]], 2, taille, taille, 10, c.get("dossier", 0))
+    neuf = version_format >= 500
+    org = c.get("org", _org(taille, gros_boutiste, c.get("flottant", False)))
+    return (MARQUEUR + _texte(c.get("commentaire", ""))
+            + (bytes(13) if neuf else struct.pack("<3iB", 2, 2, 0, 0)) + _texte(c.get("desc", ""))
+            + struct.pack("<9i", *((0, 0, 0) if neuf else (2, 2, 0)), c.get("genre", TYPES.get(c["type"], 0)), 2, org,
+                          taille, 10, c.get("dossier", 0))
             + _texte(c.get("nom", "")) + _texte("") + struct.pack("<iiBi", 16, 0, 0, 0)
             + struct.pack("<6d", 0, 255, 0, 65535, 0, 4294967295) + struct.pack("<6q", 0, 255, 0, 65535, 0, 4294967295)
             + bytes([0, 1 if c.get("signe") else 0, 0, 0]) + struct.pack("<2i", cols, rows)
             + struct.pack("<3i", 0, 0, c.get("decimales", 0))
-            + _texte("Conversion method") + _texte(c.get("unite", ""))
+            + _texte("" if neuf else "Conversion method") + _texte(c.get("unite", ""))
             + struct.pack("<2d", c.get("facteur", 1.0), c.get("decalage", 0.0))
-            + (struct.pack("<10i", adresse, fin, 1 << 24, 0, 0, adresse, 1, 1 << 24, 1 << 19, 1 << 30) if hors else
-               struct.pack("<9iI", adresse, fin, taille_binaire, 0, 0, adresse, 0, 0, taille_binaire,
+            + (struct.pack("<10i", adresse, fin - 1, 1 << 24, 0, 0, adresse, 1, 1 << 24, 1 << 19, 1 << 30) if hors else
+               struct.pack("<9iI", adresse, fin - 1, taille_binaire, 0, 0, adresse, 0, 0, taille_binaire,
                            taille_binaire if base is None else base))
-            + _axe(c.get("x")) + _axe(c.get("y")) + bytes(141))
+            + _axe(c.get("x"), gros_boutiste) + _axe(c.get("y"), gros_boutiste) + bytes(QUEUES[version_format]))
 
 
-def projet(cartes, binaire, infos=None, dossiers=None, versions=1, version_format=479, base=None):
+def _liste(cartes, taille_binaire, base, gros_boutiste, version_format):
+    """Une liste de cartes telle que WinOLS l'écrit : le nombre, un octet nul, les enregistrements."""
+    return (struct.pack("<i", len(cartes)) + b"\0"
+            + b"".join(enregistrement(c, taille_binaire, base, gros_boutiste, version_format) for c in cartes))
+
+
+def projet(cartes, binaire, infos=None, dossiers=None, versions=1, version_format=479, base=None, gros_boutiste=True,
+           potentielles=()):
     """Le fichier .ols complet. versions > 1 : plusieurs binaires empilés à la fin (le bon est le dernier).
-    base : adresse de base que WinOLS ajoute à l'affichage (par défaut la taille du binaire, comme sur un vrai projet)."""
+    base : adresse de base que WinOLS ajoute à l'affichage (par défaut la taille du binaire, comme sur un vrai projet).
+    version_format : 479 ou 503 (enregistrements plus longs, précédés d'un commentaire).
+    potentielles : cartes « potentielles » de WinOLS, écrites dans une seconde liste après la première."""
     infos = infos or {}
     champs = ("marque", "modele", "moteur", "annee", "carburant", "cylindree", "puissance", "boite", "memoire",
               "fabricant", "calculateur", "materiel", "", "logiciel")
     tete = b"\x0b\x00\x00\x00WinOLS File\x00" + struct.pack("<2i", version_format, 0x01F38CC9)
     tete += b"".join(_texte(infos.get(c, "") if c else "") for c in champs)
     tete += bytes(8) + _texte("projet.ols") + _texte("OLS 5.0 (Windows)") + bytes(4) + _texte("0 (Original)") + bytes(64)
+    tete += bytes.fromhex("77338811") + b"\0"
     hexdump = {"type": "hexdump", "desc": "Hexdump", "cols": 16, "rows": len(binaire) // 16, "taille": 1, "dossier": 1}
-    corps = b"".join(enregistrement(c, len(binaire), base) for c in [hexdump] + list(cartes))
-    liste = bytes.fromhex("8863984f010000")
-    for ident, nom in ({1: "Hexdump", 0: "My maps"} | (dossiers or {})).items():
+    corps = _liste([hexdump] + list(cartes), len(binaire), base, gros_boutiste, version_format)
+    if potentielles:
+        corps += bytes.fromhex("8863980200000000") + _liste(list(potentielles), len(binaire), base, gros_boutiste,
+                                                           version_format)
+    noms = {1: "Hexdump", 0: "My maps"} | (dossiers or {})
+    liste = bytes.fromhex("88639800000000" + "11886398") + struct.pack("<i", len(noms))
+    for ident, nom in noms.items():
         liste += struct.pack("<2i", ident, 0) + _texte(nom) + bytes(35) + b"\xff\xff\xff\xff" + bytes(4)
     autres = b"".join(bytes(reversed(binaire)) for _ in range(versions - 1))      # d'anciennes versions, sans rapport
     return tete + corps + liste + bytes(300) + autres + binaire

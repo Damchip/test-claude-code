@@ -18,11 +18,19 @@ import math
 import struct
 
 SIGNATURE = b"\x0b\x00\x00\x00WinOLS File\x00"
-PREFIXE = bytes.fromhex("02000000020000000000000000")     # début de chaque enregistrement de carte
-TYPES = {1: "hexdump", 2: "valeur", 3: "courbe", 4: "carte"}
+MARQUEUR = b"\xff\xff\xff\xff"                             # ouvre chaque enregistrement de carte
+TYPES = {1: "hexdump", 2: "valeur", 3: "courbe", 4: "carte", 5: "carte"}
+# Rangement des cellules, tel que WinOLS le note : code -> (octets, gros-boutiste, nombre à virgule)
+ORGANISATIONS = {1: (1, None, False), 2: (2, True, False), 3: (2, False, False), 4: (4, True, False),
+                 5: (4, False, False), 6: (4, True, True), 7: (4, False, True)}
+# Octets entre la fin des axes et l'enregistrement suivant : le format a grossi d'une version à l'autre
+QUEUES = (133, 145)                                         # projets « 479 » (2016), « 503 » (2018)
 TEXTE_MAX = 4096
+COMMENTAIRE_MAX = 1 << 20
+CARTES_MAX = 5_000_000
 CELLULES_MAX = 1 << 24
 AXE_FIXE_MAX = 1 << 16
+ETIQUETTES_MAX = 4096
 
 _I = struct.Struct("<i")
 _D = struct.Struct("<d")
@@ -73,12 +81,12 @@ class _Lecteur:
         self.o += n
         return v
 
-    def texte(self):
+    def texte(self, maxi=TEXTE_MAX):
         """Texte précédé de sa longueur. Une longueur négative est un marqueur « pas de texte »."""
         n = self.i()
         if n <= 0:
             return ""
-        if n > TEXTE_MAX:
+        if n > maxi:
             raise ErreurOls(f"texte de {n} octets")
         return self.brut(n).decode("cp1252", "replace")
 
@@ -88,7 +96,7 @@ def _axe(r):
     r.saut(12)
     a["unite"] = r.texte()
     a["facteur"], a["decalage"] = _fini(r.f(), 1.0), _fini(r.f(), 0.0)
-    source, adresse, _, taille, _ = _5I.unpack_from(r.d, r.o)
+    source, adresse, org, taille, _ = _5I.unpack_from(r.d, r.o)
     r.saut(20 + 14)
     a["decimales"] = max(0, r.i())
     r.saut(1)
@@ -99,22 +107,35 @@ def _axe(r):
     fixes = r.brut(n)
     r.saut(4)
     a["nom"] = r.texte()
-    r.saut(8)
+    etiquettes = r.i()                   # libellés des points de l'axe (« Stage_0 », « Normal »…) : rarement présents
+    if not 0 <= etiquettes <= ETIQUETTES_MAX:
+        raise ErreurOls(f"axe : {etiquettes} libellés")
+    for _ in range(etiquettes):
+        r.texte()
+        r.saut(12)
+    r.saut(4)
     a["taille"] = taille if taille in (1, 2, 4) else 1
     if source == 1:                      # valeurs lues dans le binaire
         a["adresse"] = adresse
+        if ORGANISATIONS.get(org, (0, None, False))[2] and a["taille"] == 4:
+            a["flottant"] = True
     elif n >= 4:                         # valeurs fixes écrites dans le projet (flottants)
         a["valeurs"] = [_fini(v, None) for v in struct.unpack_from(f"<{n // 4}f", fixes)]
     return a
 
 
-def _carte(d, o):
-    """Lit l'enregistrement qui commence à o. Renvoie (carte, position suivante). Lève ErreurOls / struct.error."""
-    if d[o:o + 13] != PREFIXE:
+def _carte(d, o, queue):
+    """Lit l'enregistrement dont le marqueur est à o. Renvoie (carte, position suivante).
+
+    Lève ErreurOls / struct.error si ce n'est pas un enregistrement. Une carte que l'outil ne sait pas exploiter
+    (type ou rangement inconnu) est rendue avec « ignoree » : la lecture continue."""
+    r = _Lecteur(d, o)
+    if r.brut(4) != MARQUEUR:
         raise ErreurOls("début d'enregistrement absent")
-    r = _Lecteur(d, o + 13)
+    r.texte(COMMENTAIRE_MAX)                 # commentaire de la carte
+    r.saut(13)
     desc = r.texte()
-    _, _, _, genre, _, taille, taille2, _, dossier = _9I.unpack_from(d, r.o)
+    _, _, _, genre, _, org, octets, _, dossier = _9I.unpack_from(d, r.o)
     r.saut(36)
     nom = r.texte()
     r.texte()
@@ -130,15 +151,21 @@ def _carte(d, o):
     adr = _10I.unpack_from(d, r.o)
     r.saut(40)
     x, y = _axe(r), _axe(r)
-    r.saut(141)
-    if genre not in TYPES or taille not in (1, 2, 4) or taille != taille2:
-        raise ErreurOls(f"type {genre} / taille {taille}")
+    r.saut(queue)
+    if not (0 < genre < 64 and 0 <= octets <= 64 and 0 <= org < 64):
+        raise ErreurOls(f"type {genre} / rangement {org} / {octets} octets")
     if not (1 <= cols <= CELLULES_MAX and 1 <= rows <= CELLULES_MAX):
         raise ErreurOls(f"dimensions {cols}×{rows}")
-    carte = {"nom": nom, "desc": desc, "type": TYPES[genre], "cols": cols, "rows": rows, "taille": taille,
-             "signe": bool(signe), "unite": unite, "facteur": facteur, "decalage": decalage,
+    taille, gros, flottant = ORGANISATIONS.get(org, (None, None, False))
+    carte = {"nom": nom, "desc": desc, "type": TYPES.get(genre, ""), "cols": cols, "rows": rows, "taille": taille or 1,
+             "signe": bool(signe) and not flottant, "unite": unite, "facteur": facteur, "decalage": decalage,
              "decimales": max(0, decimales), "adresse": adr[0], "dossier": dossier,
-             "dans_binaire": adr[6] == 0, "base": (adr[9] - adr[7]) & 0xFFFFFFFF}
+             "dans_binaire": adr[6] == 0, "base": (adr[9] - adr[7]) & 0xFFFFFFFF, "gros": gros,
+             "etendue": adr[1] - adr[0] + 1}
+    if flottant:
+        carte["flottant"] = True
+    if genre not in TYPES or taille is None or taille != octets:
+        carte["ignoree"] = True
     if carte["type"] in ("courbe", "carte"):
         carte["x"] = x
     if carte["type"] == "carte":
@@ -146,23 +173,55 @@ def _carte(d, o):
     return carte, r.o
 
 
-def _debut_des_cartes(d):
-    """Premier enregistrement : le premier préfixe à partir duquel trois enregistrements se lisent à la suite."""
-    o = len(SIGNATURE)
-    for _ in range(4096):
-        o = d.find(PREFIXE, o)
-        if o < 0:
-            break
+def _liste(d, o):
+    """Une liste de cartes commence-t-elle à o ? Forme : nombre de cartes, un octet nul, puis les enregistrements.
+
+    Renvoie (nombre annoncé, position du premier enregistrement, queue) ou None."""
+    if o < 0 or d[o + 4:o + 9] != b"\x00" + MARQUEUR:
+        return None
+    n = _I.unpack_from(d, o)[0]
+    if not 1 <= n <= CARTES_MAX:
+        return None
+    for queue in QUEUES:
         try:
-            p = o
-            for _ in range(3):
-                _, p = _carte(d, p)
-                if d[p:p + 13] != PREFIXE:
-                    break
-            return o
+            p = o + 5
+            for k in range(min(n, 3)):
+                _, p = _carte(d, p, queue)
+                if k + 1 < n and d[p:p + 4] != MARQUEUR:
+                    raise ErreurOls("enregistrements non enchaînés")
+            return n, o + 5, queue
         except (ErreurOls, struct.error, IndexError):
-            o += 1
-    return -1
+            pass
+    return None
+
+
+def _debut_des_cartes(d):
+    """La première liste de cartes du projet : (nombre annoncé, position du premier enregistrement, queue) ou None."""
+    o = len(SIGNATURE)
+    for _ in range(200000):
+        o = d.find(b"\x00" + MARQUEUR, o)
+        if o < 0:
+            return None
+        liste = _liste(d, o - 4)
+        if liste:
+            return liste
+        o += 1
+    return None
+
+
+def _lire_liste(d, n, o, queue):
+    """Les n enregistrements à partir de o. Renvoie (cartes lues, position après la dernière)."""
+    cartes = []
+    for k in range(n):
+        try:
+            carte, p = _carte(d, o, queue)
+        except (ErreurOls, struct.error, IndexError):
+            break
+        if k + 1 < n and d[p:p + 4] != MARQUEUR:      # l'enregistrement suivant n'est pas là : on s'est décalé
+            break
+        cartes.append(carte)
+        o = p
+    return cartes, o
 
 
 def _infos(d):
@@ -188,9 +247,20 @@ def _infos(d):
     return infos
 
 
-def _dossiers(d, o):
-    """Noms des dossiers, après les cartes : identifiant, 4 octets, nom, 43 octets. Sans importance si illisible."""
-    for depart in range(o, min(o + 64, len(d) - 8)):
+def _dossiers(d, o, fin=None):
+    """Noms des dossiers, après les cartes : identifiant, 4 octets, nom, 43 octets. Sans importance si illisible.
+
+    La liste suit les cartes de près, ou vient après un bloc repéré par les octets 88 63 98."""
+    fin = len(d) if fin is None else fin
+    departs = list(range(o, min(o + 64, len(d) - 8)))
+    p = o
+    for _ in range(4000):
+        p = d.find(b"\x88\x63\x98", p, fin)
+        if p < 0:
+            break
+        departs.append(p + 7)
+        p += 1
+    for depart in departs:
         r, noms = _Lecteur(d, depart), {}
         try:
             while len(noms) < 5000:
@@ -211,10 +281,15 @@ def _dossiers(d, o):
     return {}
 
 
-def valeurs(binaire, adresse, n, taille, gros_boutiste, signe=False):
-    """n valeurs brutes lues dans le binaire, ou None si la zone sort du fichier."""
+def valeurs(binaire, adresse, n, taille, gros_boutiste, signe=False, flottant=False):
+    """n valeurs brutes lues dans le binaire, ou None si la zone sort du fichier.
+
+    flottant : cellules de 4 octets en nombres à virgule (une valeur illisible — infini, NaN — est rendue None)."""
     if adresse < 0 or n < 0 or adresse + n * taille > len(binaire):
         return None
+    if flottant and taille == 4:
+        v = struct.unpack_from((">" if gros_boutiste else "<") + str(n) + "f", binaire, adresse)
+        return [x if math.isfinite(x) else None for x in v]
     code = {1: "B", 2: "H", 4: "I"}[taille]
     if signe:
         code = code.lower()
@@ -237,40 +312,57 @@ def _vote_boutisme(binaire, axes):
 
 
 def lire(d):
-    """Lit un projet .ols. Renvoie {infos, cartes, dossiers, binaire, gros_boutiste, hors_binaire, base, axes_lus}.
+    """Lit un projet .ols. Renvoie {infos, cartes, dossiers, binaire, gros_boutiste, hors_binaire, base, axes_lus,
+    annoncees, lues, ignorees, potentielles}.
 
     base : ce que WinOLS ajoute aux positions dans le binaire pour afficher ses adresses (0x800000 → « F362F0 »), ou 0.
+    annoncees / lues : nombre de cartes que le projet annonce, et nombre réellement lu (moins si la lecture a dû
+    s'arrêter). ignorees : cartes d'un type ou d'un rangement que l'outil ne sait pas exploiter. potentielles :
+    cartes « potentielles » trouvées par WinOLS (sans nom), laissées de côté.
 
     cartes : seulement celles qui pointent dans le binaire (les variables de mesure sont comptées dans hors_binaire)."""
     if not d.startswith(SIGNATURE):
         raise ErreurOls("Ce fichier n'est pas un projet WinOLS (.ols).")
     infos = _infos(d)
-    o = _debut_des_cartes(d)
-    if o < 0:
+    liste = _debut_des_cartes(d)
+    if not liste:
         raise ErreurOls("Projet WinOLS d'un format non reconnu"
                         + (f" (version {infos['format']})" if infos.get("format") else "")
                         + " : la liste des cartes n'a pas pu être lue.")
-    toutes, taille_binaire = [], 0
-    while d[o:o + 13] == PREFIXE:
-        try:
-            carte, o = _carte(d, o)
-        except (ErreurOls, struct.error, IndexError):
-            break
+    annoncees, o, queue = liste
+    lues, o = _lire_liste(d, annoncees, o, queue)
+    toutes, taille_binaire, ignorees = [], 0, 0
+    for carte in lues:
         if carte["type"] == "hexdump":
-            taille_binaire = max(taille_binaire, carte["cols"] * carte["rows"] * carte["taille"])
+            taille_binaire = max(taille_binaire, carte["etendue"])
+        elif carte.pop("ignoree", False):
+            ignorees += 1
         else:
             toutes.append(carte)
-    bases = {}
+    # D'autres listes peuvent suivre : les cartes « potentielles » de WinOLS, sans nom. On les passe.
+    potentielles = 0
+    for _ in range(16):
+        suivante = next((x for x in (_liste(d, o + k) for k in range(40)) if x), None)
+        if not suivante:
+            break
+        autres, o = _lire_liste(d, *suivante)
+        potentielles += len(autres)
+    bases, ordres = {}, {True: 0, False: 0}
     for c in toutes:
         base = c.pop("base")
+        gros = c.pop("gros")
+        c.pop("etendue")
         if c["dans_binaire"]:
             bases[base] = bases.get(base, 0) + 1
+            if gros is not None:
+                ordres[gros] += 1
     base = max(bases, key=bases.get) if bases else 0
     cartes = [c for c in toutes if c.pop("dans_binaire")]
     fin = max((c["adresse"] + c["cols"] * c["rows"] * c["taille"] for c in cartes), default=0)
     taille_binaire = taille_binaire or fin
     if not cartes or not 0 < taille_binaire <= len(d) - o or fin > taille_binaire:
         raise ErreurOls("Projet WinOLS sans carte ou sans binaire lisible.")
+    declare = None if ordres[True] == ordres[False] else ordres[True] > ordres[False]    # ce que le projet note lui-même
 
     axes = []
     for c in cartes:
@@ -294,14 +386,17 @@ def lire(d):
     score, binaire, gros_boutiste = meilleur
     if axes and score < max(2, 0.2 * len(axes)):
         raise ErreurOls("Le binaire contenu dans le projet n'a pas pu être situé (les axes des cartes ne s'y lisent pas).")
+    if declare is not None and (not axes or score < 0.5 * len(axes)):
+        gros_boutiste = declare              # trop peu d'axes pour trancher : on suit ce que le projet note
     for c in cartes:
         for cle, n in (("x", c["cols"]), ("y", c["rows"])):
             a = c.get(cle)
-            if a and "adresse" in a:
+            if a and "adresse" in a and not a.get("flottant"):
                 v = valeurs(binaire, a["adresse"], n, a["taille"], gros_boutiste)
                 s = valeurs(binaire, a["adresse"], n, a["taille"], gros_boutiste, True)
                 a["signe"] = bool(v and s and not _croissant(v) and _croissant(s))
-    return {"infos": infos, "cartes": cartes, "dossiers": _dossiers(d, o), "binaire": binaire,
+    return {"infos": infos, "cartes": cartes, "dossiers": _dossiers(d, o, len(d) - taille_binaire), "binaire": binaire,
             "gros_boutiste": gros_boutiste, "hors_binaire": len(toutes) - len(cartes),
             "base": base if 0 < base <= 0xFFFFFFFF else 0,
-            "axes_lus": (score, len(axes))}
+            "axes_lus": (score, len(axes)), "annoncees": annoncees, "lues": len(lues), "ignorees": ignorees,
+            "potentielles": potentielles, "ordre_declare": declare}

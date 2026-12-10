@@ -403,8 +403,12 @@ jamais de repère, et un axe retrouvé doit rester croissant. Mieux vaut « intr
   mémoire (`F362F0` pour une base `0x800000`) : la case *Adresses comme dans WinOLS* affiche la liste ainsi, et la
   fiche d'une carte donne toujours les deux. Un Damos importé avant la 1.72.1 doit être réimporté pour cela.
 - Une carte rangée dans plusieurs dossiers du projet n'apparaît qu'une fois (ses dossiers sont listés sur sa fiche).
-- Le format .ols n'est pas documenté. La lecture a été établie sur des projets **OLS 5.0** ; un projet d'une autre
-  version qui ne suit pas la même structure est refusé avec un message, jamais lu de travers.
+- Le format .ols n'est pas documenté. La lecture a été établie sur deux vrais projets **OLS 5.0** : format 479
+  (Marelli, gros-boutiste) et format 503 (Bosch EDC17, petit-boutiste, valeurs à virgule, commentaires, libellés
+  d'axes). Un projet d'une autre structure est refusé avec un message, jamais lu de travers ; une lecture interrompue
+  en cours de liste est signalée sous le nom du Damos.
+- Les **cartes potentielles** de WinOLS (trouvées automatiquement, sans nom) ne sont pas reprises : seul le Damos
+  nommé l'est. Leur nombre est indiqué.
 - L'onglet **situe** les cartes, il ne modifie pas le fichier.
 - Le fichier déposé est gardé **48 h** puis effacé. **En ligne, l'onglet est désactivé de base** : un administrateur
   l'active par la case *Autoriser les Damos sur ce site en ligne* (les Damos sont alors gardés chez l'hébergeur).

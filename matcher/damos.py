@@ -11,6 +11,7 @@ mais le bloc entier change d'adresse. On retrouve donc chaque élément (donnée
 
 Rien n'est inventé : un élément qui ne remplit aucune de ces conditions est « introuvable ».
 """
+import math
 import time
 from operator import eq
 
@@ -355,7 +356,12 @@ def bilan(resultats):
 
 
 def _physique(brutes, facteur, decalage):
-    return [v * facteur + decalage + 0.0 for v in brutes]          # + 0.0 : jamais de « -0 » à l'écran
+    """Valeurs réelles. None reste None (nombre à virgule illisible), un résultat infini devient None."""
+    out = []
+    for v in brutes:
+        v = None if v is None else v * facteur + decalage + 0.0     # + 0.0 : jamais de « -0 » à l'écran
+        out.append(v if v is None or math.isfinite(v) else None)
+    return out
 
 
 def _axe_valeurs(axe, n, binaire, adresse, gros_boutiste):
@@ -366,7 +372,8 @@ def _axe_valeurs(axe, n, binaire, adresse, gros_boutiste):
         return v + [None] * (n - len(v))
     if adresse is None:
         return None
-    brutes = ols.valeurs(binaire, adresse, n, axe["taille"], gros_boutiste, axe.get("signe", False))
+    brutes = ols.valeurs(binaire, adresse, n, axe["taille"], gros_boutiste, axe.get("signe", False),
+                         axe.get("flottant", False))
     return _physique(brutes, axe["facteur"], axe["decalage"]) if brutes else None
 
 
@@ -378,7 +385,8 @@ def valeurs_carte(projet, carte, cible=None, resultat=None):
     n = carte["cols"] * carte["rows"]
 
     def lire(binaire, adresse, ax, ay):
-        z = ols.valeurs(binaire, adresse, n, carte["taille"], gros, carte["signe"]) if adresse is not None else None
+        z = (ols.valeurs(binaire, adresse, n, carte["taille"], gros, carte["signe"], carte.get("flottant", False))
+             if adresse is not None else None)
         z = _physique(z, carte["facteur"], carte["decalage"]) if z else None
         lignes = [z[i * carte["cols"]:(i + 1) * carte["cols"]] for i in range(carte["rows"])] if z else None
         return (_axe_valeurs(carte.get("x"), carte["cols"], binaire, ax, gros),

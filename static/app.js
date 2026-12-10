@@ -4718,7 +4718,11 @@ function dmMeta(m, n) {
   $("#dm_meta").textContent = [`${n.carte} cartes, ${n.courbe} courbes, ${n.valeur} valeurs seules`,
     `binaire de ${(m.taille_binaire / 1048576).toFixed(m.taille_binaire % 1048576 ? 2 : 0)} Mo (${m.gros_boutiste ? "gros" : "petit"}-boutiste)`,
     i.materiel ? "matériel " + i.materiel : "", i.annee || "", i.puissance || "",
-    m.hors_binaire ? `${m.hors_binaire} variables de mesure ignorées` : "", "importé le " + m.importe_le.slice(0, 10),
+    m.hors_binaire ? `${m.hors_binaire} variables de mesure ignorées` : "",
+    m.potentielles ? `${m.potentielles} cartes potentielles (sans nom) ignorées` : "",
+    m.ignorees ? `${m.ignorees} cartes d'un type inconnu ignorées` : "",
+    m.lues && m.annoncees && m.lues < m.annoncees ? `⚠ lecture incomplète : ${m.lues} enregistrements lus sur ${m.annoncees}` : "",
+    "importé le " + m.importe_le.slice(0, 10),
     m.base === undefined ? "importé avant la 1.72.1 : réimporte le projet pour voir les adresses comme dans WinOLS" : ""].filter(Boolean).join(" · ");
 }
 
@@ -4836,13 +4840,13 @@ function dmDetail() {
   const x = (fichier && v.x_cible) || v.x, y = (fichier && v.y_cible) || v.y;
   const ecart = DM.vue === "ecart" && v.z_cible;
   let mini = Infinity, maxi = -Infinity;
-  for (const ligne of z) for (const n of ligne) { if (n < mini) mini = n; if (n > maxi) maxi = n; }
+  for (const ligne of z) for (const n of ligne) { if (n == null) continue; if (n < mini) mini = n; if (n > maxi) maxi = n; }
   const cellule = (r, k) => {
     const n = z[r][k], ref = v.z[r][k], autre = v.z_cible ? v.z_cible[r][k] : null;
     const differe = autre != null && autre !== ref;
-    const t = maxi > mini ? (n - mini) / (maxi - mini) : 0.5;
+    const t = n == null ? null : maxi > mini ? (n - mini) / (maxi - mini) : 0.5;
     const texte = ecart ? (differe ? (autre - ref > 0 ? "+" : "") + dmNombre(autre - ref, Math.max(c.decimales, 1)) : "·") : dmNombre(n, c.decimales);
-    return `<td class="${differe ? "dm-diff" : ""}" style="background:hsla(${Math.round(210 - 210 * t)},70%,45%,${ecart ? 0 : .28})"
+    return `<td class="${differe ? "dm-diff" : ""}" style="background:hsla(${Math.round(210 - 210 * (t || 0))},70%,45%,${ecart || t == null ? 0 : .28})"
       title="${differe ? `Damos : ${dmNombre(ref, c.decimales)} · fichier : ${dmNombre(autre, c.decimales)}` : ""}">${texte}</td>`;
   };
   const ax = c.axes.x, ay = c.axes.y;
@@ -4865,7 +4869,7 @@ function dmDetail() {
     ${DM.cible ? `<div class="dm-statut">${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""} ${DM_EXPLICATIONS[c.statut] || ""}
       ${c.adresse != null && c.statut !== "identique" ? `<span class="muted small">Confiance ${c.confiance} / 100.</span>` : ""}</div>` : ""}
     <div class="dm-faits">
-      <div>${c.type === "carte" ? `Carte ${c.cols} × ${c.rows}` : c.type === "courbe" ? `Courbe de ${c.cols} points` : "Valeur seule"} · cellules de ${c.taille * 8} bits ${c.signe ? "signées" : "non signées"}, ${c.gros_boutiste ? "gros" : "petit"}-boutiste
+      <div>${c.type === "carte" ? `Carte ${c.cols} × ${c.rows}` : c.type === "courbe" ? `Courbe de ${c.cols} points` : "Valeur seule"} · ${c.flottant ? "nombres à virgule sur 32 bits" : `cellules de ${c.taille * 8} bits ${c.signe ? "signées" : "non signées"}`}, ${c.gros_boutiste ? "gros" : "petit"}-boutiste
         · ${c.unite ? esc(c.unite) + " · " : ""}facteur ${c.facteur}${c.decalage ? " · décalage " + c.decalage : ""}</div>
       <div>Données : Damos ${dmHex(c.adresse_damos)}${dmWinols(c.adresse_damos)}${DM.cible ? ` → fichier <b class="dm-adresse">${dmHex(c.adresse)}</b>${dmWinols(c.adresse)}` : ""}
         ${c.adresse != null ? `<button type="button" class="ghost sm" id="dm_copie_adr" title="Copier l'adresse dans le fichier">Copier</button>` : ""}</div>

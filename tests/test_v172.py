@@ -23,7 +23,8 @@ INFOS = {"marque": "Alfa Romeo", "modele": "Giulia", "moteur": "2.0 GME", "annee
 
 def _projet(graine=1, gros_boutiste=True, **k):
     binaire, cartes, blocs = fab.calibration(graine, gros_boutiste)
-    contenu = fab.projet(cartes, binaire, INFOS, {10 + i: f"BLOC{i}: \"bloc {i}\"" for i in range(len(blocs))}, **k)
+    contenu = fab.projet(cartes, binaire, INFOS, {10 + i: f"BLOC{i}: \"bloc {i}\"" for i in range(len(blocs))},
+                         gros_boutiste=gros_boutiste, **k)
     return contenu, binaire, cartes, blocs
 
 

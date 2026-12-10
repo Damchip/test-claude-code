@@ -51,7 +51,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.72.3"
+APP_VERSION = "1.72.4"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3142,6 +3142,16 @@ def damos_supprimer(ident):
     return jsonify({"ok": True, "titre": titre})
 
 
+def _damos_json(donnees):
+    """Réponse JSON compressée : la liste d'un gros Damos (50 000 cartes) pèse 9 Mo en clair, 1 Mo compressée."""
+    import gzip
+    corps = json.dumps(donnees, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if "gzip" not in (request.headers.get("Accept-Encoding") or "").lower() or len(corps) < 2048:
+        return Response(corps, mimetype="application/json")
+    return Response(gzip.compress(corps, 5), mimetype="application/json",
+                    headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
+
+
 def _damos_contexte(ident, sha):
     """(projet, cible, résultats) — cible et résultats valent None quand aucun fichier à modifier n'est donné."""
     if not _damos_autorise():
@@ -3158,8 +3168,8 @@ def damos_cartes(ident):
         projet, _, _ = _damos_contexte(ident, "")
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 404
-    return jsonify({"lignes": damos_bib.lignes(projet), "dossiers": damos_bib.dossiers_utilises(projet),
-                    "base": projet["base"], "taille_binaire": len(projet["binaire"])})
+    return _damos_json({"lignes": damos_bib.lignes(projet), "dossiers": damos_bib.dossiers_utilises(projet),
+                        "base": projet["base"], "taille_binaire": len(projet["binaire"])})
 
 
 @app.route("/damos/<ident>/analyser", methods=["POST"])
@@ -3176,11 +3186,11 @@ def damos_analyser(ident):
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
     from matcher import damos as recherche
-    return jsonify({"cible": {"sha": sha, "nom": os.path.basename(f.filename or "")[:200], "taille": len(cible),
-                              "meme_taille": len(cible) == len(projet["binaire"])},
-                    "bilan": recherche.bilan(resultats), "lignes": damos_bib.lignes(projet, resultats),
-                    "dossiers": damos_bib.dossiers_utilises(projet),
-                    "base": projet["base"], "taille_binaire": len(projet["binaire"])})
+    return _damos_json({"cible": {"sha": sha, "nom": os.path.basename(f.filename or "")[:200], "taille": len(cible),
+                                  "meme_taille": len(cible) == len(projet["binaire"])},
+                        "bilan": recherche.bilan(resultats), "lignes": damos_bib.lignes(projet, resultats),
+                        "dossiers": damos_bib.dossiers_utilises(projet),
+                        "base": projet["base"], "taille_binaire": len(projet["binaire"])})
 
 
 @app.route("/damos/<ident>/carte/<int:i>")
