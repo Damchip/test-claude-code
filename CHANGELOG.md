@@ -3,6 +3,23 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.74.0
+**Onglet Damos : éditeur — retoucher les cartes directement sur le fichier à modifier**
+- La fiche d'une carte retrouvée est **modifiable** : sélection d'une cellule ou d'une zone (glisser, Maj+clic), valeur
+  réelle tapée puis Entrée, ou *+ Ajouter*, *± %*, *Rétablir*. Flèches et Tab pour passer d'une cellule à l'autre.
+- Valeur **arrondie au pas de la carte** et **bornée** à ce que la cellule peut contenir (la page le signale).
+  Entiers signés ou non, nombres à virgule, **masques de bits** (seuls les bits de la calibration changent), cartes
+  rangées par lignes ou par colonnes.
+- Cellules retouchées sur fond orange, valeur d'origine en bulle ; vue *Écart avec l'origine* ; filtre *Retouchées* ;
+  bandeau des cartes modifiées.
+- **Le fichier déposé n'est jamais modifié** : les retouches sont gardées à part et retrouvées si le même fichier est
+  redéposé. *Préparer le fichier modifié* fabrique une copie à télécharger — binaire, ou HEX / S-Record sur les mêmes
+  plages d'adresses que le fichier déposé.
+- **Checksums** recalculés seulement si leur schéma est reconnu sans ambiguïté ; sinon mention « checksums à
+  vérifier » — jamais « prêt à flasher » sans preuve.
+- Carte en « position déduite » : confirmation demandée ; carte introuvable : non modifiable ; axes non modifiables.
+- Ouvert à tous les techniciens ; la préparation d'un fichier retouché est notée au journal.
+
 ## v1.73.0
 **Onglet Damos : import d'une description A2L avec sa mémoire, et recherche durcie pour les valeurs seules**
 - **Damos au format A2L** : choisis ensemble le fichier `.a2l` et sa mémoire (`.hex`, S-Record `.s19`… ou `.bin`).

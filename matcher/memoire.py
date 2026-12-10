@@ -131,3 +131,32 @@ def image(contenu, autour=None):
     for adresse, octets in segs:
         out[adresse - base:adresse - base + len(octets)] = octets
     return base, bytes(out)
+
+
+def ecrire_hex(segs, largeur=32):
+    """Fichier Intel HEX des segments [(adresse, octets)] : lignes de 32 octets, adresses étendues sur 32 bits."""
+    lignes, haut = [], None
+    for base, donnees in segs:
+        o = 0
+        while o < len(donnees):
+            adresse = base + o
+            if adresse >> 16 != haut:
+                haut = adresse >> 16
+                b = bytes([2, 0, 0, 4, (haut >> 8) & 255, haut & 255])
+                lignes.append(":" + b.hex().upper() + f"{-sum(b) & 255:02X}")
+            n = min(largeur, len(donnees) - o, 0x10000 - (adresse & 0xFFFF))     # une ligne ne franchit pas 64 Ko
+            b = bytes([n, (adresse >> 8) & 255, adresse & 255, 0]) + donnees[o:o + n]
+            lignes.append(":" + b.hex().upper() + f"{-sum(b) & 255:02X}")
+            o += n
+    return ("\r\n".join(lignes + [":00000001FF"]) + "\r\n").encode("ascii")
+
+
+def ecrire_srec(segs, largeur=32):
+    """Fichier Motorola S-Record des segments [(adresse, octets)] : lignes S3 (adresses sur 32 bits)."""
+    lignes = ["S0030000FC"]
+    for base, donnees in segs:
+        for o in range(0, len(donnees), largeur):
+            morceau = donnees[o:o + largeur]
+            b = bytes([len(morceau) + 5]) + (base + o).to_bytes(4, "big") + morceau
+            lignes.append("S3" + b.hex().upper() + f"{~sum(b) & 255:02X}")
+    return ("\r\n".join(lignes + ["S70500000000FA"]) + "\r\n").encode("ascii")

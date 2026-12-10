@@ -387,9 +387,10 @@ son nom, sa description, ses axes, son unité et son facteur.
    ce qui commence ainsi) et une adresse entière au milieu d'une carte la trouve aussi. La recherche porte sur **tout** (cartes, courbes, valeurs seules) et tolère une faute de frappe : les
    résultats trouvés ainsi sont marqués **≈**. Filtres par type, résultat et dossier ; si un filtre cache des
    résultats, la page le dit et propose *Tout afficher*.
-4. Cliquer une carte : adresses dans le Damos et **dans ton fichier**, axes, valeurs réelles. Trois vues : valeurs du
-   fichier, valeurs du Damos, écart. *Copier le tableau* le colle dans un tableur ; *Exporter la liste (CSV)* donne
-   toutes les cartes avec leurs adresses.
+4. Cliquer une carte : adresses dans le Damos et **dans ton fichier**, axes, valeurs réelles. Vues : valeurs du
+   fichier, valeurs du Damos, écart avec le Damos, écart avec l'origine. *Copier le tableau* le colle dans un tableur ;
+   *Exporter la liste (CSV)* donne toutes les cartes avec leurs adresses.
+5. **Retoucher** une carte retrouvée (voir « Éditeur » ci-dessous), puis *Préparer le fichier modifié* et le télécharger.
 
 Chaque carte reçoit un résultat :
 
@@ -410,6 +411,27 @@ côtés, le fichier reste identique au Damos jusqu'à du contenu reconnaissable,
 tel quel un peu plus loin (tableaux de structures identiques). Sinon elle est « position déduite » — à vérifier —
 ou introuvable.
 
+### Éditeur
+
+Une fois le fichier à modifier déposé, la fiche d'une carte **retrouvée** devient modifiable :
+
+- clique une cellule (glisse, ou Maj+clic, pour une zone), tape la valeur réelle puis **Entrée** ; *+ Ajouter* ajoute
+  la valeur tapée, *± %* applique un pourcentage, *Rétablir* rend la valeur d'origine. Flèches haut/bas et Tab passent
+  à la cellule voisine. La virgule française est acceptée ;
+- la valeur est **arrondie au pas de la carte** (son facteur) et **bornée** à ce que la cellule peut contenir ; la page
+  dit quand une valeur a été ramenée à la limite ;
+- les cellules retouchées sont sur fond orange, la bulle rappelle la valeur d'origine ; la liste a un filtre
+  *Retouchées* et un bandeau résume ce qui a été modifié ;
+- **ton fichier déposé n'est jamais modifié**. Les retouches sont gardées à part (48 h après la dernière, comme le
+  fichier) : redéposer le même fichier les retrouve. *Préparer le fichier modifié* fabrique une copie, dans la forme du
+  fichier déposé (binaire, HEX ou S-Record sur les mêmes plages d'adresses), que tu télécharges ;
+- **checksums** : ils ne sont recalculés que si leur schéma est reconnu sans ambiguïté (comme dans Auto-patch). Sinon le
+  fichier est rendu tel quel avec la mention « checksums à vérifier » : passe-le dans ton outil habituel avant de flasher ;
+- une carte en **position déduite** demande une confirmation avant d'être modifiée ; une carte introuvable ne peut pas
+  l'être ; les axes ne se modifient pas ici ;
+- avec un **masque de bits** (A2L), seuls les bits de la calibration changent, les autres réglages du même octet sont
+  conservés.
+
 À savoir :
 - **Damos A2L** : les adresses affichées sont celles du calculateur, comme dans l'A2L. Le fichier à modifier peut
   être un `.hex` ou un S-Record (ses adresses sont alors connues) ou un `.bin` (position dans le fichier). Sont repris :
@@ -426,7 +448,6 @@ ou introuvable.
   en cours de liste est signalée sous le nom du Damos.
 - Les **cartes potentielles** de WinOLS (trouvées automatiquement, sans nom) ne sont pas reprises : seul le Damos
   nommé l'est. Leur nombre est indiqué.
-- L'onglet **situe** les cartes, il ne modifie pas le fichier.
 - Le fichier déposé est gardé **48 h** puis effacé. **En ligne, l'onglet est désactivé de base** : un administrateur
   l'active par la case *Autoriser les Damos sur ce site en ligne* (les Damos sont alors gardés chez l'hébergeur).
 

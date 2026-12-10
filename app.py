@@ -51,7 +51,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.73.0"
+APP_VERSION = "1.74.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -217,6 +217,7 @@ JOURNAL_ACTIONS = {
     "clients_supprimer": "Suppression de compte (RGPD)", "clients_niveau": "Niveau client",
     "clients_mdp": "Mot de passe client modifié",
     "damos_importer": "Damos importé", "damos_supprimer": "Damos supprimé", "damos_reglage": "Damos en ligne (réglage)",
+    "damos_preparer": "Damos : fichier retouché préparé",
     "fs_reglages_set": "Réglages fileservice", "clients_smtp_set": "Réglages e-mail",
     "equipe_creer": "Compte atelier créé", "equipe_modifier": "Compte atelier modifié",
     "passerelle_livrer": "Livraison (PC atelier)", "passerelle_statut": "Changement de statut (PC atelier)",
@@ -257,8 +258,11 @@ def _journaliser(resp):
                                              request.form.get("note")) if x)
         if ep == "clients_mdp":
             detail = (resp.get_json(silent=True) or {}).get("email") or ""
-        if ep in ("damos_importer", "damos_supprimer"):
+        if ep in ("damos_importer", "damos_supprimer", "damos_preparer"):
             cible = (resp.get_json(silent=True) or {}).get("titre") or ""
+        if ep == "damos_preparer":
+            r = resp.get_json(silent=True) or {}
+            detail = f"{r.get('cellules')} cellule(s) · {r.get('cartes')} carte(s) · checksum {(r.get('checksum') or {}).get('statut')}"
         if ep == "damos_reglage":
             detail = "autorisés" if (resp.get_json(silent=True) or {}).get("autorise") else "interdits"
         qui = g.tech["nom"] if getattr(g, "tech", None) else (f"PC · {g.passerelle['nom']}" if getattr(g, "passerelle", None) else "")
@@ -3191,13 +3195,15 @@ def damos_analyser(ident):
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
     from matcher import damos as recherche
+    modifs = damos_bib.lire_modifs(DATA_DIR, ident, sha)        # le même fichier redéposé retrouve ses retouches
     return _damos_json({"cible": {"sha": sha, "nom": os.path.basename(f.filename or "")[:200], "taille": len(cible),
                                   "meme_taille": len(cible) == len(projet["binaire"]),
                                   "base": damos_bib.base_cible(DATA_DIR, projet, sha),
                                   "forme": damos_bib.info_cible(DATA_DIR, sha).get("forme", "bin")},
                         "source": projet["source"],
-                        "bilan": recherche.bilan(resultats), "lignes": damos_bib.lignes(projet, resultats),
+                        "bilan": recherche.bilan(resultats), "lignes": damos_bib.lignes(projet, resultats, modifs, cible),
                         "dossiers": damos_bib.dossiers_utilises(projet),
+                        "modifs": damos_bib.resume_modifs(projet, resultats, modifs, cible),
                         "base": projet["base"], "taille_binaire": len(projet["binaire"])})
 
 
@@ -3206,11 +3212,81 @@ def damos_carte(ident, i):
     try:
         sha = request.args.get("cible") or ""
         projet, cible, resultats = _damos_contexte(ident, sha)
-        fiche = damos_bib.detail(projet, i, cible, resultats)
+        modifs = damos_bib.lire_modifs(DATA_DIR, ident, sha) if sha else None
+        fiche = damos_bib.detail(projet, i, cible, resultats, modifs)
         fiche["base_cible"] = damos_bib.base_cible(DATA_DIR, projet, sha) if sha else 0
         return jsonify(fiche)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 404
+
+
+def _damos_modifs(ident, sha):
+    projet, cible, resultats = damos_bib.analyser(DATA_DIR, ident, sha)
+    return damos_bib.resume_modifs(projet, resultats, damos_bib.lire_modifs(DATA_DIR, ident, sha), cible)
+
+
+@app.route("/damos/<ident>/carte/<int:i>/modifier", methods=["POST"])
+def damos_modifier(ident, i):
+    """Éditeur : retouche des cellules d'une carte. Le fichier déposé n'est pas touché, les retouches sont gardées à part."""
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    sha = request.args.get("cible") or ""
+    try:
+        carte, bornees = damos_bib.modifier(DATA_DIR, ident, sha, i, b.get("cellules"), bool(b.get("confirme")))
+        return jsonify({"ok": True, "carte": carte, "bornees": bornees, "modifs": _damos_modifs(ident, sha)})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/modifs/annuler", methods=["POST"])
+def damos_annuler(ident):
+    """Éditeur : rend leurs valeurs d'origine à une carte (i) ou à tout le fichier."""
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    sha = request.args.get("cible") or ""
+    i = b.get("i")
+    try:
+        if i is not None and (isinstance(i, bool) or not isinstance(i, int)):
+            raise damos_bib.ErreurDamos("Carte introuvable.")
+        damos_bib.annuler_modifs(DATA_DIR, ident, sha, i)
+        out = {"ok": True, "modifs": _damos_modifs(ident, sha)}
+        if i is not None:
+            projet, cible, resultats = damos_bib.analyser(DATA_DIR, ident, sha)
+            out["carte"] = damos_bib.detail(projet, i, cible, resultats, damos_bib.lire_modifs(DATA_DIR, ident, sha))
+        return jsonify(out)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/modifs/preparer", methods=["POST"])
+def damos_preparer(ident):
+    """Éditeur : fabrique le fichier retouché et dit où en sont ses checksums."""
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        info = damos_bib.preparer_fichier(DATA_DIR, ident, request.args.get("cible") or "")
+        return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"]} | info)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/modifs/fichier")
+def damos_fichier(ident):
+    """Éditeur : télécharge le fichier préparé."""
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        contenu = damos_bib.fichier_modifie(DATA_DIR, ident, request.args.get("cible") or "")
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    base, ext = os.path.splitext(os.path.basename(request.args.get("nom") or "fichier.bin"))
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")[:120] or "fichier"
+    ext = ext if re.fullmatch(r"\.[A-Za-z0-9]{1,8}", ext) else ".bin"
+    return Response(contenu, mimetype="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{base}_modifie{ext}"',
+                             "Cache-Control": "no-store"})
 
 
 @app.route("/damos/<ident>/export.csv")

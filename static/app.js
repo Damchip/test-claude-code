@@ -4598,8 +4598,8 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [] };
-const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14 };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set() };
+const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
 const dmHex = v => v == null ? "—" : "0x" + v.toString(16).toUpperCase();
@@ -4709,7 +4709,8 @@ async function loadDamos(garder) {
 }
 
 async function dmChoisir() {
-  DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true;
+  DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.modifs = null; DM.prepare = null; DM.sel = null;
+  DM.confirmees = new Set(); dmBandeau();
   $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
   $("#dm_seul").classList.add("hidden");
   const m = DM.liste.find(x => x.id === DM.id);
@@ -4796,7 +4797,7 @@ function dmFiltrer() {
     }
     if (!garde) continue;
     if ((type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type)
-      || (statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
+      || (statut === "retouche" ? !l[DM_C.retouches] : statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
       || (dossier && !l[DM_C.dossiers].includes(+dossier))) { masques++; continue; }
     (approche ? approchants : adresse === 2 ? parAdresseFichier : adresse ? parAdresse : exacts).push(l);
   }
@@ -4815,7 +4816,7 @@ function dmFiltrer() {
     const st = DM_STATUTS[l[DM_C.statut]];
     return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td><td>${esc(l[DM_C.desc])}</td>
       <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmAdr(l[DM_C.adrDamos])}</td>`
-      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}</td>` : "") + "</tr>";
+      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}</td>` : "") + "</tr>";
   }).join("") + "</tbody></table>" : "";
 }
 
@@ -4834,6 +4835,7 @@ async function dmOuvrir(i) {
   try {
     DM.detail = await dmJSON(`/damos/${DM.id}/carte/${i}` + (DM.cible ? `?cible=${DM.cible.sha}` : ""));
     DM.vue = DM.detail.valeurs.z_cible ? "fichier" : "damos";
+    DM.sel = null;
     dmDetail();
   } catch (e) { $("#dm_detail").innerHTML = `<div class="muted small">${esc(e.message)}</div>`; }
 }
@@ -4841,40 +4843,160 @@ async function dmOuvrir(i) {
 const DM_EXPLICATIONS = {
   identique: "Retrouvée à l'identique : mêmes octets que dans le Damos, à l'adresse indiquée.",
   modifiee: "Retrouvée, avec des valeurs différentes de celles du Damos (les cellules qui diffèrent sont encadrées).",
-  deduite: "Position déduite de ses voisines, sans preuve dans ses propres valeurs : à vérifier avant de modifier.",
+  deduite: "Position plausible mais pas prouvée (déduite de ses voisines, ou valeur seule au bord d'un bloc déplacé) : à vérifier avant de modifier.",
   introuvable: "Non retrouvée dans ce fichier : seules les valeurs du Damos sont affichées.",
 };
 
+/* ----- Éditeur : sélection de cellules et retouches du fichier à modifier ----- */
+const dmEditable = () => !!(DM.cible && DM.detail && DM.detail.adresse != null && DM.detail.valeurs.z_cible);
+
+function dmRect() {
+  const s = DM.sel;
+  return s ? { r1: Math.min(s.r1, s.r2), r2: Math.max(s.r1, s.r2), k1: Math.min(s.k1, s.k2), k2: Math.max(s.k1, s.k2) } : null;
+}
+
+function dmSelection(remplir) {
+  const q = dmRect();
+  document.querySelectorAll("#dm_detail td[data-r]").forEach(td => {
+    const r = +td.dataset.r, k = +td.dataset.k;
+    td.classList.toggle("dm-sel", !!q && r >= q.r1 && r <= q.r2 && k >= q.k1 && k <= q.k2);
+  });
+  const info = $("#dm_ed_sel"), champ = $("#dm_ed_val");
+  if (!info) return;
+  const n = q ? (q.r2 - q.r1 + 1) * (q.k2 - q.k1 + 1) : 0;
+  info.textContent = n > 1 ? `${n} cellules sélectionnées` : n ? "1 cellule sélectionnée" : "aucune cellule sélectionnée";
+  if (remplir && q && champ) {
+    const v = DM.detail.valeurs.z_cible[DM.sel.r1][DM.sel.k1];
+    champ.value = n === 1 && v != null ? String(+v.toFixed(6)) : "";
+    champ.focus(); champ.select();
+  }
+}
+
+function dmChoisirCellule(r, k, etendre) {
+  if (!dmEditable()) return;
+  DM.sel = etendre && DM.sel ? { r1: DM.sel.r1, k1: DM.sel.k1, r2: r, k2: k } : { r1: r, k1: k, r2: r, k2: k };
+}
+
+function dmDeplacer(dr, dk) {
+  if (!DM.sel) return;
+  const c = DM.detail;
+  const r = Math.max(0, Math.min(c.rows - 1, DM.sel.r1 + dr)), k = Math.max(0, Math.min(c.cols - 1, DM.sel.k1 + dk));
+  DM.sel = { r1: r, k1: k, r2: r, k2: k };
+  dmSelection(true);
+  const td = document.querySelector(`#dm_detail td[data-r="${r}"][data-k="${k}"]`);
+  if (td) td.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/* Applique une opération aux cellules sélectionnées : fixer, ajouter, pct (pour cent), retablir. */
+async function dmRetoucher(op) {
+  const c = DM.detail, q = dmRect(), out = $("#dm_ed_out");
+  if (!q) { out.textContent = "Clique d'abord une cellule."; return; }
+  let x = null;
+  if (op !== "retablir") {
+    x = parseFloat($("#dm_ed_val").value.replace(/\s/g, "").replace(",", "."));
+    if (!Number.isFinite(x)) { out.textContent = "Tape un nombre."; return; }
+  }
+  const z = c.valeurs.z_cible, cellules = [];
+  for (let r = q.r1; r <= q.r2; r++) for (let k = q.k1; k <= q.k2; k++) {
+    const v = z[r][k];
+    if (op !== "fixer" && op !== "retablir" && v == null) continue;
+    cellules.push([r, k, op === "retablir" ? null : op === "fixer" ? x : op === "ajouter" ? v + x : v * (1 + x / 100)]);
+  }
+  if (!cellules.length) return;
+  let confirme = DM.confirmees.has(c.i);
+  if (c.statut === "deduite" && !confirme) {
+    if (!confirm("La position de cette carte dans ton fichier n'est pas prouvée (« position déduite »).\nVérifie que les valeurs affichées sont bien les siennes avant de la modifier.\n\nModifier quand même ?")) return;
+    confirme = true; DM.confirmees.add(c.i);
+  }
+  out.textContent = "…";
+  try {
+    const d = await postJSON(`/damos/${DM.id}/carte/${c.i}/modifier?cible=${DM.cible.sha}`, { cellules, confirme });
+    dmApresRetouche(d);
+    $("#dm_ed_out").textContent = d.bornees ? `${d.bornees} valeur${d.bornees > 1 ? "s" : ""} ramenée${d.bornees > 1 ? "s" : ""} à la limite de la cellule.` : "";
+  } catch (e) { out.textContent = e.message; }
+}
+
+/* Après une retouche ou une annulation : la fiche, le compteur de la liste et le bandeau suivent. */
+function dmApresRetouche(d) {
+  DM.modifs = d.modifs; DM.prepare = null;
+  for (const l of DM.lignes) l[DM_C.retouches] = 0;
+  for (const m of d.modifs.cartes) if (DM.lignes[m.i]) DM.lignes[m.i][DM_C.retouches] = m.cellules;
+  if (d.carte) { d.carte.base_cible = DM.detail && DM.detail.base_cible; DM.detail = d.carte; }
+  const liste = $("#dm_liste"), haut = liste.scrollTop, cadre = document.querySelector("#dm_detail .dm-valeurs-wrap");
+  const pos = cadre ? [cadre.scrollTop, cadre.scrollLeft] : null;
+  dmFiltrer(); liste.scrollTop = haut;
+  dmBandeau();
+  if (d.carte) {
+    dmDetail();
+    const neuf = document.querySelector("#dm_detail .dm-valeurs-wrap");
+    if (neuf && pos) { neuf.scrollTop = pos[0]; neuf.scrollLeft = pos[1]; }
+    dmSelection(false);
+    if ($("#dm_ed_val")) $("#dm_ed_val").focus();
+  }
+}
+
+/* Bandeau des retouches : ce qui a été modifié, préparation et téléchargement du fichier. */
+function dmBandeau() {
+  const el = $("#dm_modifs");
+  el.classList.toggle("hidden", !DM.cible);
+  if (!DM.cible) return;
+  const m = DM.modifs || { cellules: 0, cartes: [] };
+  if (!m.cellules) {
+    el.innerHTML = `<span class="muted small"><b>Éditeur</b> — ouvre une carte retrouvée, clique une cellule et tape sa nouvelle valeur. Ton fichier déposé n'est jamais modifié : tu télécharges une copie retouchée.</span>`;
+    return;
+  }
+  const p = DM.prepare;
+  const nom = DM.cible.nom.replace(/(\.[A-Za-z0-9]{1,8})?$/, "_modifie$1").replace(/^_modifie$/, "fichier_modifie.bin");
+  el.innerHTML = `<div><b>${m.cellules} cellule${m.cellules > 1 ? "s" : ""} retouchée${m.cellules > 1 ? "s" : ""}</b> dans ${m.cartes.length} carte${m.cartes.length > 1 ? "s" : ""} :
+      ${m.cartes.slice(0, 12).map(x => `<button type="button" class="ghost sm" data-ouvrir="${x.i}" title="${x.cellules} cellule(s)">${esc(x.nom)}</button>`).join(" ")}${m.cartes.length > 12 ? ` <span class="muted small">et ${m.cartes.length - 12} autres (filtre « Retouchées »)</span>` : ""}</div>
+    <div class="patch-row">
+      <button type="button" id="dm_preparer">Préparer le fichier modifié</button>
+      <button type="button" class="ghost sm" id="dm_tout_annuler">Tout annuler</button>
+      <span id="dm_prep_out" class="muted small">${p ? "" : "Le fichier d'origine reste intact."}</span>
+    </div>
+    ${p ? `<div class="dm-prepare"><span class="badge ${p.checksum.pret ? "ok" : "warn"}">${p.checksum.pret ? "checksums corrigés" : "checksums à vérifier"}</span>
+      ${esc(p.checksum.note || "")} <a class="btn" href="/damos/${DM.id}/modifs/fichier?cible=${DM.cible.sha}&nom=${encodeURIComponent(DM.cible.nom)}">Télécharger ${esc(nom)}</a>
+      <span class="muted small">${(p.taille / 1048576).toFixed(2)} Mo${p.forme === "hex" ? " · HEX" : p.forme === "srec" ? " · S-Record" : ""}</span></div>` : ""}`;
+}
+
 function dmDetail() {
   const c = DM.detail, v = c.valeurs;
-  const fichier = DM.vue !== "damos" && v.z_cible;
-  const z = DM.vue === "damos" || !v.z_cible ? v.z : v.z_cible;
+  const zF = v.z_cible, zO = v.z_origine || v.z_cible;              // fichier (retouché s'il l'est), fichier d'origine
+  const fichier = DM.vue !== "damos" && zF;
+  const z = DM.vue === "damos" || !zF ? v.z : zF;
   const x = (fichier && v.x_cible) || v.x, y = (fichier && v.y_cible) || v.y;
-  const ecart = DM.vue === "ecart" && v.z_cible;
+  const ecart = (DM.vue === "ecart" || DM.vue === "origine") && zF;
+  const refEcart = DM.vue === "origine" ? zO : v.z;
+  const editable = dmEditable();
   let mini = Infinity, maxi = -Infinity;
   for (const ligne of z) for (const n of ligne) { if (n == null) continue; if (n < mini) mini = n; if (n > maxi) maxi = n; }
+  let differentes = 0, retouchees = 0;
   const cellule = (r, k) => {
-    const n = z[r][k], ref = v.z[r][k], autre = v.z_cible ? v.z_cible[r][k] : null;
-    const differe = autre != null && autre !== ref;
+    const n = z[r][k], ref = v.z[r][k], f = zF ? zF[r][k] : null, o = zO ? zO[r][k] : null;
+    const differe = f != null && f !== ref, retouche = !!v.z_origine && f !== o;
+    if (differe) differentes++;
+    if (retouche) retouchees++;
     const t = n == null ? null : maxi > mini ? (n - mini) / (maxi - mini) : 0.5;
-    const texte = ecart ? (differe ? (autre - ref > 0 ? "+" : "") + dmNombre(autre - ref, Math.max(c.decimales, 1)) : "·") : dmNombre(n, c.decimales);
-    return `<td class="${differe ? "dm-diff" : ""}" style="background:hsla(${Math.round(210 - 210 * (t || 0))},70%,45%,${ecart || t == null ? 0 : .28})"
-      title="${differe ? `Damos : ${dmNombre(ref, c.decimales)} · fichier : ${dmNombre(autre, c.decimales)}` : ""}">${texte}</td>`;
+    const base = ecart ? refEcart[r][k] : null;
+    const texte = ecart ? (f != null && base != null && f !== base ? (f - base > 0 ? "+" : "") + dmNombre(f - base, Math.max(c.decimales, 1)) : "·") : dmNombre(n, c.decimales);
+    const bulle = [retouche ? `origine : ${dmNombre(o, c.decimales)}` : "", differe ? `Damos : ${dmNombre(ref, c.decimales)}` : ""].filter(Boolean).join(" · ");
+    return `<td data-r="${r}" data-k="${k}" class="${differe ? "dm-diff" : ""}${retouche ? " dm-ret" : ""}" style="background:hsla(${Math.round(210 - 210 * (t || 0))},70%,45%,${ecart || t == null ? 0 : .28})"
+      title="${bulle}">${texte}</td>`;
   };
   const ax = c.axes.x, ay = c.axes.y;
   let table = "";
   if (c.type === "valeur") {
-    table = `<table class="dm-valeurs"><tbody><tr>${cellule(0, 0)}</tr></tbody></table>`;
+    table = `<table class="dm-valeurs${editable ? " dm-editable" : ""}"><tbody><tr>${cellule(0, 0)}</tr></tbody></table>`;
   } else {
     const tete = `<tr><th class="dm-coin">${ay ? esc(ay.unite || "Y") + " \\ " : ""}${esc((ax && ax.unite) || "X")}</th>`
       + Array.from({ length: c.cols }, (_, k) => `<th>${x ? dmNombre(x[k], ax ? ax.decimales : 0) : k + 1}</th>`).join("") + "</tr>";
-    table = `<table class="dm-valeurs"><thead>${tete}</thead><tbody>` + z.map((ligne, r) =>
+    table = `<table class="dm-valeurs${editable ? " dm-editable" : ""}"><thead>${tete}</thead><tbody>` + z.map((ligne, r) =>
       `<tr><th>${c.type === "carte" ? (y ? dmNombre(y[r], ay ? ay.decimales : 0) : r + 1) : esc(c.unite || "valeur")}</th>${ligne.map((_, k) => cellule(r, k)).join("")}</tr>`).join("") + "</tbody></table>";
   }
-  const differentes = v.z_cible ? v.z.reduce((s, ligne, r) => s + ligne.filter((n, k) => v.z_cible[r][k] !== n).length, 0) : 0;
   const axe = (nom, a) => a ? `<div>Axe ${nom}${a.nom ? " (" + esc(a.nom) + ")" : ""} : ${a.fixe ? "valeurs fixes du projet" : `Damos ${dmPrincipale(a.adresse_damos)}${dmWinols(a.adresse_damos)}`
     + (DM.cible ? ` → fichier <b>${dmPrincipale(a.adresse, true)}</b>${dmWinols(a.adresse, true)}` + (a.statut && a.statut !== "identique" ? ` <span class="badge ${DM_STATUTS[a.statut][0]}">${DM_STATUTS[a.statut][1]}</span>` : "") : "")}${a.unite ? " · " + esc(a.unite) : ""}${a.facteur !== 1 ? " · facteur " + a.facteur : ""}</div>` : "";
   const st = DM_STATUTS[c.statut];
+  const limites = c.mini != null && c.maxi != null ? ` Valeurs possibles : de ${dmNombre(c.mini, c.decimales)} à ${dmNombre(c.maxi, c.decimales)}${c.pas && c.pas !== 1 ? `, par pas de ${+c.pas.toPrecision(6)}` : ""}.` : "";
   $("#dm_detail").innerHTML = `
     <h3 class="dm-titre">${esc(c.nom)}</h3>
     <div class="dm-desc">${esc(c.desc)}${c.dossier ? ` <span class="muted small">· ${esc(c.dossier)}</span>` : ""}</div>
@@ -4888,13 +5010,31 @@ function dmDetail() {
       ${axe("X", ax)}${axe("Y", ay)}
     </div>
     <div class="patch-row dm-vues">
-      ${v.z_cible ? `<button type="button" class="${DM.vue === "fichier" ? "" : "ghost"} sm" data-vue="fichier">Valeurs du fichier</button>
+      ${zF ? `<button type="button" class="${DM.vue === "fichier" ? "" : "ghost"} sm" data-vue="fichier">Valeurs du fichier</button>
         <button type="button" class="${DM.vue === "damos" ? "" : "ghost"} sm" data-vue="damos">Valeurs du Damos</button>
-        <button type="button" class="${DM.vue === "ecart" ? "" : "ghost"} sm" data-vue="ecart" ${differentes ? "" : "disabled"}>Écart (${differentes} cellule${differentes > 1 ? "s" : ""})</button>` : ""}
+        <button type="button" class="${DM.vue === "ecart" ? "" : "ghost"} sm" data-vue="ecart" data-compte="damos">Écart avec le Damos</button>
+        <button type="button" class="${DM.vue === "origine" ? "" : "ghost"} sm" data-vue="origine" data-compte="origine">Écart avec l'origine</button>` : ""}
       <button type="button" class="ghost sm" id="dm_copie_tab">Copier le tableau</button>
       <span id="dm_copie_out" class="muted small"></span>
     </div>
+    ${editable ? `<div class="patch-row dm-edit">
+        <input id="dm_ed_val" inputmode="decimal" placeholder="valeur" autocomplete="off" size="10">
+        <button type="button" class="sm" data-op="fixer" title="Donner cette valeur aux cellules sélectionnées (Entrée)">= Fixer</button>
+        <button type="button" class="ghost sm" data-op="ajouter" title="Ajouter cette valeur (négative pour retrancher)">+ Ajouter</button>
+        <button type="button" class="ghost sm" data-op="pct" title="Augmenter de ce pourcentage (négatif pour diminuer)">± %</button>
+        <button type="button" class="ghost sm" data-op="retablir" title="Rendre aux cellules sélectionnées leur valeur d'origine">Rétablir la sélection</button>
+        <button type="button" class="ghost sm" id="dm_ed_carte" ${c.retouches ? "" : "disabled"}>Rétablir la carte</button>
+        <span id="dm_ed_sel" class="muted small"></span> <span id="dm_ed_out" class="muted small"></span>
+      </div>
+      <div class="muted small dm-aide">Clique une cellule (glisse ou Maj+clic pour une zone), tape la valeur puis Entrée. Flèches haut/bas et Tab pour passer à la cellule voisine.${limites}
+        Les cellules retouchées sont sur fond orange ; celles qui diffèrent du Damos sont encadrées.</div>` : DM.cible && c.adresse == null ? '<div class="muted small dm-aide">Carte non retrouvée dans ton fichier : elle ne peut pas être modifiée ici.</div>' : ""}
     <div class="dm-valeurs-wrap">${table}</div>`;
+  for (const b of document.querySelectorAll("#dm_detail [data-compte]")) {
+    const n = b.dataset.compte === "damos" ? differentes : retouchees;
+    b.textContent += ` (${n} cellule${n > 1 ? "s" : ""})`;
+    b.disabled = !n;
+  }
+  dmSelection(false);
 }
 
 function dmCopier(texte, message) {
@@ -4953,13 +5093,59 @@ if ($("#dm_sel")) {
     try {
       const d = await dmJSON(`/damos/${DM.id}/analyser`, { method: "POST", body: fd });
       DM.cible = d.cible; DM.carte = null; $("#dm_detail").innerHTML = ""; $("#dm_out").textContent = "";
+      DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); dmBandeau();
       $("#dm_seul").classList.remove("hidden");
       dmAfficher(d);
     } catch (e) { $("#dm_out").textContent = e.message; }
     $("#dm_analyser").disabled = false;
   };
   $("#dm_seul").onclick = () => { $("#dm_fichier").value = ""; dmChoisir(); };
-  $("#dm_detail").addEventListener("click", e => {
+  // --- éditeur : sélection à la souris, opérations, clavier
+  let dmGlisse = false;
+  $("#dm_detail").addEventListener("mousedown", e => {
+    const td = e.target.closest("td[data-r]");
+    if (!td || !dmEditable()) return;
+    e.preventDefault();
+    dmChoisirCellule(+td.dataset.r, +td.dataset.k, e.shiftKey);
+    dmGlisse = true; dmSelection(false);
+  });
+  $("#dm_detail").addEventListener("mouseover", e => {
+    const td = e.target.closest("td[data-r]");
+    if (!td || !dmGlisse || !DM.sel) return;
+    DM.sel.r2 = +td.dataset.r; DM.sel.k2 = +td.dataset.k; dmSelection(false);
+  });
+  document.addEventListener("mouseup", () => { if (dmGlisse) { dmGlisse = false; dmSelection(true); } });
+  $("#dm_detail").addEventListener("keydown", e => {
+    if (e.target.id !== "dm_ed_val") return;
+    if (e.key === "Enter") { e.preventDefault(); dmRetoucher("fixer"); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); dmDeplacer(1, 0); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); dmDeplacer(-1, 0); }
+    else if (e.key === "Tab") { e.preventDefault(); dmDeplacer(0, e.shiftKey ? -1 : 1); }
+    else if (e.key === "Escape") { DM.sel = null; dmSelection(false); }
+  });
+  $("#dm_modifs").addEventListener("click", async e => {
+    if (e.target.dataset.ouvrir) { dmOuvrir(+e.target.dataset.ouvrir); return; }
+    if (e.target.id === "dm_tout_annuler") {
+      if (!confirm("Annuler toutes les retouches de ce fichier ?")) return;
+      try {
+        const d = await postJSON(`/damos/${DM.id}/modifs/annuler?cible=${DM.cible.sha}`, {});
+        dmApresRetouche(d);
+        if (DM.carte != null) dmOuvrir(DM.carte);
+      } catch (err) { $("#dm_prep_out").textContent = err.message; }
+    }
+    if (e.target.id === "dm_preparer") {
+      e.target.disabled = true; $("#dm_prep_out").textContent = "Fabrication du fichier et contrôle des checksums… (jusqu'à une demi-minute)";
+      try { DM.prepare = await postJSON(`/damos/${DM.id}/modifs/preparer?cible=${DM.cible.sha}`, {}); dmBandeau(); }
+      catch (err) { e.target.disabled = false; $("#dm_prep_out").textContent = err.message; }
+    }
+  });
+  $("#dm_detail").addEventListener("click", async e => {
+    if (e.target.dataset.op) { dmRetoucher(e.target.dataset.op); return; }
+    if (e.target.id === "dm_ed_carte") {
+      try { dmApresRetouche(await postJSON(`/damos/${DM.id}/modifs/annuler?cible=${DM.cible.sha}`, { i: DM.detail.i })); }
+      catch (err) { $("#dm_ed_out").textContent = err.message; }
+      return;
+    }
     if (e.target.dataset.vue) { DM.vue = e.target.dataset.vue; dmDetail(); }
     if (e.target.id === "dm_copie_adr") dmCopier(dmPrincipale(DM.detail.adresse, true), "Adresse copiée.");
     if (e.target.id === "dm_copie_tab") {

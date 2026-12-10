@@ -561,6 +561,17 @@ table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
 .dm-valeurs thead th{position:sticky;top:0;z-index:2}
 .dm-valeurs thead th.dm-coin{left:0;z-index:3;text-align:left}
 .dm-valeurs td.dm-diff{outline:2px solid var(--warn);outline-offset:-2px}
+.dm-valeurs.dm-editable td{cursor:cell;user-select:none}
+.dm-valeurs td.dm-ret{background:#ff7a1a !important;color:#14110d;font-weight:600;outline:none}
+.dm-valeurs td.dm-sel{outline:2px solid #fff;outline-offset:-2px;position:relative;z-index:1}
+.dm-modifs{margin:6px 0 10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-size:13px;line-height:1.9}
+.dm-modifs.hidden{display:none}
+.dm-modifs .patch-row{margin:6px 0 0;gap:8px;align-items:center}
+.dm-prepare{margin-top:6px}
+.dm-edit{margin:6px 0 4px;gap:6px;align-items:center}
+.dm-edit input{width:110px;font-family:var(--mono)}
+.dm-aide{margin:0 0 8px}
+.badge.dm-pastille{border-color:#ff7a1a;color:#ff7a1a}
 .role-technicien .dm-admin,.role-technicien #dm_reglage input{display:none}
 a.btn{display:inline-block;text-decoration:none;padding:5px 10px;border:1px solid var(--line);border-radius:8px;color:var(--ink);font-size:12.5px}
 a.btn:hover{border-color:var(--accent)}

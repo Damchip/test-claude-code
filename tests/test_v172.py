@@ -506,7 +506,7 @@ class RoutesTests(unittest.TestCase):
         import re
         indices = dict(re.findall(r"(\w+): (\d+)", re.search(r"const DM_C = \{([^}]+)\}", js).group(1)))
         self.assertEqual([int(indices[k]) for k in ("i", "nom", "desc", "type", "cols", "rows", "unite", "dossiers", "adrDamos",
-                                                     "adr", "statut", "confiance", "modifiee", "axes", "octets")],
+                                                     "adr", "statut", "confiance", "modifiee", "axes", "octets", "retouches")],
                          list(range(len(damos_bib.COLONNES))))
 
 

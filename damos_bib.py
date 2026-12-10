@@ -7,15 +7,20 @@ Tout est rangé dans data/damos/ (jamais dans le dépôt du logiciel, jamais env
     <id>.bin.gz      le binaire contenu dans le projet (sert de référence pour retrouver les cartes)
     cibles/<sha>.bin               un fichier déposé pour analyse (effacé après 48 h)
     cibles/<sha>.<id>.json.gz      le résultat de sa comparaison avec un Damos
+    cibles/<sha>.<id>.modifs.json  les retouches faites dans l'éditeur (le fichier déposé, lui, n'est jamais modifié)
+    cibles/<sha>.<id>.modifie.bin  le fichier retouché, préparé pour le téléchargement
 
 Le projet .ols lui-même n'est pas conservé.
 """
+import bisect
 import datetime as dt
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
+import struct
 import time
 from collections import OrderedDict
 
@@ -229,7 +234,7 @@ def supprimer(data_dir, ident):
             pass
     cibles = _dossier(data_dir, "cibles")
     for f in os.listdir(cibles):
-        if f.endswith(f".{ident}.json.gz"):
+        if f.endswith((f".{ident}.json.gz", f".{ident}.modifs.json", f".{ident}.modifie.bin")):
             try:
                 os.remove(os.path.join(cibles, f))
             except OSError:
@@ -268,10 +273,13 @@ def deposer_cible(data_dir, contenu):
     forme = memoire.est_texte_memoire(contenu)
     if forme:
         try:
+            plages = [[a, len(o)] for a, o in memoire.segments(contenu)]
             base, contenu = memoire.image(contenu)
         except memoire.ErreurMemoire as e:
             raise ErreurDamos(str(e))
         info = {"base": base, "forme": forme}
+        if len(plages) <= 5000 and plages[0][0] == base and plages[-1][0] + plages[-1][1] == base + len(contenu):
+            info["segments"] = plages          # pour rendre le fichier retouché sur les mêmes plages d'adresses
     sha = hashlib.sha256(contenu).hexdigest()
     _ecrire(os.path.join(_dossier(data_dir, "cibles"), sha + ".bin"), contenu)
     chemin_info = os.path.join(_dossier(data_dir, "cibles"), sha + ".info.json")
@@ -340,15 +348,18 @@ def analyser(data_dir, ident, sha):
 # --- ce que l'interface affiche --------------------------------------------------------------------
 
 COLONNES = ("i", "nom", "desc", "type", "cols", "rows", "unite", "dossiers", "adresse_damos", "adresse", "statut",
-            "confiance", "modifiee", "axes", "octets")
+            "confiance", "modifiee", "axes", "octets", "retouches")
 
 
-def lignes(projet, resultats=None):
+def lignes(projet, resultats=None, modifs=None, cible=None):
     """Une ligne par carte, dans l'ordre de COLONNES. Sans résultats : le Damos seul (pas de fichier à modifier).
+
+    retouches : nombre de cellules de la carte retouchées dans l'éditeur (modifs : ce que rend lire_modifs).
 
     axes : « ok », « partiel » (un axe au moins non retrouvé) ou « » (pas d'axe dans le binaire).
     octets : place occupée dans le binaire (pour retrouver la carte qui contient une adresse)."""
     out = []
+    retouches = retouches_par_carte(projet, resultats, modifs, cible) if resultats and modifs else {}
     for i, c in enumerate(projet["cartes"]):
         r = resultats[i] if resultats else None
         axes = ""
@@ -358,7 +369,7 @@ def lignes(projet, resultats=None):
                 axes = "partiel" if damos.INTROUVABLE in etats else "ok"
         out.append([i, c["nom"], c["desc"], c["type"], c["cols"], c["rows"], c["unite"], c["dossiers"], c["adresse"],
                     r["adresse"] if r else None, r["statut"] if r else "", r["confiance"] if r else 0,
-                    bool(r and r["modifiee"]), axes, c["cols"] * c["rows"] * c["taille"]])
+                    bool(r and r["modifiee"]), axes, c["cols"] * c["rows"] * c["taille"], retouches.get(i, 0)])
     return out
 
 
@@ -376,8 +387,11 @@ def dossiers_utilises(projet):
     return sorted(((k, _nom_dossier(projet, k) or f"dossier {k}", v) for k, v in n.items()), key=lambda x: x[1].lower())
 
 
-def detail(projet, i, cible=None, resultats=None):
-    """Tout ce qu'il faut pour afficher une carte : définition, valeurs du Damos et du fichier, adresses."""
+def detail(projet, i, cible=None, resultats=None, modifs=None):
+    """Tout ce qu'il faut pour afficher une carte : définition, valeurs du Damos et du fichier, adresses.
+
+    Avec des retouches (modifs), « z_cible » donne les valeurs retouchées et « z_origine » celles du fichier déposé
+    (None si la carte n'a pas été retouchée)."""
     cartes = projet["cartes"]
     if not 0 <= i < len(cartes):
         raise ErreurDamos("Carte introuvable.")
@@ -386,6 +400,15 @@ def detail(projet, i, cible=None, resultats=None):
     if c["cols"] * c["rows"] > 20000:
         raise ErreurDamos("Carte trop grande pour être affichée ici.")
     v = damos.valeurs_carte(projet, c, cible, r)
+    v["z_origine"], retouches = None, 0
+    if modifs and r and r.get("adresse") is not None and v["z_cible"]:
+        debut, n = r["adresse"], c["cols"] * c["rows"] * c["taille"]
+        if any(debut - 3 <= a < debut + n for a in modifs):
+            retouche = damos.valeurs_carte(projet, c, appliquer(cible, modifs), r)["z_cible"]
+            retouches = sum(1 for avant, apres in zip(v["z_cible"], retouche) for p, q in zip(avant, apres) if p != q)
+            if retouches:
+                v["z_origine"], v["z_cible"] = v["z_cible"], retouche
+    mini, maxi = _etendue(c)
     axes = {}
     for k in ("x", "y"):
         if k in c:
@@ -402,7 +425,257 @@ def detail(projet, i, cible=None, resultats=None):
             "adresse": r["adresse"] if r else None, "statut": r["statut"] if r else "",
             "confiance": r["confiance"] if r else 0, "modifiee": bool(r and r["modifiee"]),
             "axes": axes, "valeurs": v, "gros_boutiste": projet["gros_boutiste"],
-            "flottant": bool(c.get("flottant")), "masque": c.get("masque", 0), "par_colonnes": bool(c.get("par_colonnes"))}
+            "flottant": bool(c.get("flottant")), "masque": c.get("masque", 0), "par_colonnes": bool(c.get("par_colonnes")),
+            "retouches": retouches, "mini": mini, "maxi": maxi, "pas": _fini(abs(c["facteur"]))}
+
+
+# --- éditeur : retouches du fichier à modifier -----------------------------------------------------
+
+RETOUCHES_MAX = 200000          # cellules retouchées par fichier : très au-delà d'un travail réel
+
+
+def _fini(v):
+    return v if isinstance(v, (int, float)) and math.isfinite(v) else None
+
+
+def _bornes(c):
+    """Plus petite et plus grande valeur brute qu'une cellule de la carte peut contenir (None, None pour une virgule)."""
+    if c.get("flottant"):
+        return None, None
+    if c.get("masque"):
+        return 0, c["masque"] >> _decale(c["masque"])
+    bits = 8 * c["taille"]
+    return (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if c["signe"] else (0, (1 << bits) - 1)
+
+
+def _decale(masque):
+    """Rang du premier bit du masque."""
+    return (masque & -masque).bit_length() - 1
+
+
+def _etendue(c):
+    """Plus petite et plus grande valeur réelle qu'une cellule peut afficher, ou (None, None)."""
+    mini, maxi = _bornes(c)
+    if mini is None:
+        return None, None
+    a, b = mini * c["facteur"] + c["decalage"], maxi * c["facteur"] + c["decalage"]
+    return _fini(min(a, b)), _fini(max(a, b))
+
+
+def _chemin_modifs(data_dir, ident, sha, ext=".modifs.json"):
+    if not ID.fullmatch(ident or "") or not SHA.fullmatch(sha or ""):
+        raise ErreurDamos("Fichier à modifier introuvable : dépose-le de nouveau.")
+    return os.path.join(_dossier(data_dir, "cibles"), f"{sha}.{ident}{ext}")
+
+
+def lire_modifs(data_dir, ident, sha):
+    """Les retouches en cours : {adresse dans le fichier: octets de la cellule}."""
+    try:
+        with open(_chemin_modifs(data_dir, ident, sha), encoding="utf-8") as fh:
+            return {int(a): bytes.fromhex(o) for a, o in json.load(fh).get("cellules", {}).items()}
+    except (OSError, ValueError):
+        return {}
+
+
+def _ecrire_modifs(data_dir, ident, sha, modifs):
+    chemin = _chemin_modifs(data_dir, ident, sha)
+    try:
+        os.remove(_chemin_modifs(data_dir, ident, sha, ".modifie.bin"))        # le fichier préparé n'est plus à jour
+    except OSError:
+        pass
+    if not modifs:
+        try:
+            os.remove(chemin)
+        except OSError:
+            pass
+        return
+    _ecrire(chemin, json.dumps({"cellules": {str(a): o.hex() for a, o in sorted(modifs.items())}}).encode("utf-8"))
+    for f in (f"{sha}.bin", f"{sha}.{ident}.json.gz"):       # on y travaille : les 48 h repartent de la dernière retouche
+        try:
+            os.utime(os.path.join(_dossier(data_dir, "cibles"), f))
+        except OSError:
+            pass
+
+
+def appliquer(cible, modifs):
+    """Le fichier déposé avec les retouches. Le fichier d'origine n'est pas touché."""
+    out = bytearray(cible)
+    for a, o in modifs.items():
+        if 0 <= a and a + len(o) <= len(out):
+            out[a:a + len(o)] = o
+    return bytes(out)
+
+
+def retouches_par_carte(projet, resultats, modifs, cible=None):
+    """{indice de carte: nombre de cellules retouchées}. Une cellule compte pour chaque carte qui la contient ; avec
+    un masque de bits (plusieurs calibrations dans le même octet), seulement si ses bits à elle ont changé."""
+    adresses = sorted(modifs)
+    out = {}
+    if not adresses:
+        return out
+    for i, (c, r) in enumerate(zip(projet["cartes"], resultats)):
+        a = r.get("adresse")
+        if a is None:
+            continue
+        g = bisect.bisect_left(adresses, a)
+        d = bisect.bisect_left(adresses, a + c["cols"] * c["rows"] * c["taille"])
+        if g == d:
+            continue
+        masque = c.get("masque")
+        n = 0
+        for k in range(g, d):
+            adresse = adresses[k]
+            if (adresse - a) % c["taille"]:
+                continue
+            if masque and cible is not None:
+                ordre = "big" if projet["gros_boutiste"] else "little"
+                avant = int.from_bytes(cible[adresse:adresse + c["taille"]], ordre)
+                if not (avant ^ int.from_bytes(modifs[adresse], ordre)) & masque:
+                    continue
+            n += 1
+        if n:
+            out[i] = n
+    return out
+
+
+def resume_modifs(projet, resultats, modifs, cible=None):
+    """Ce qui a été retouché : {cellules, cartes: [{i, nom, cellules}]}."""
+    par_carte = retouches_par_carte(projet, resultats, modifs, cible)
+    return {"cellules": len(modifs),
+            "cartes": [{"i": i, "nom": projet["cartes"][i]["nom"], "cellules": n} for i, n in sorted(par_carte.items())]}
+
+
+def modifier(data_dir, ident, sha, i, cellules, confirme=False):
+    """Retouche des cellules d'une carte du fichier à modifier.
+
+    cellules : [[ligne, colonne, valeur]] — valeur réelle (celle affichée, facteur et décalage compris), ou None pour
+    rendre à la cellule sa valeur d'origine. La valeur est arrondie au pas de la carte et bornée à ce que la cellule
+    peut contenir. Renvoie (fiche de la carte, nombre de valeurs bornées). Lève ErreurDamos (message lisible)."""
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    if not 0 <= i < len(projet["cartes"]):
+        raise ErreurDamos("Carte introuvable.")
+    c, r = projet["cartes"][i], resultats[i]
+    if r.get("adresse") is None:
+        raise ErreurDamos("Cette carte n'a pas été retrouvée dans le fichier : elle ne peut pas être modifiée.")
+    if r["statut"] == damos.DEDUITE and not confirme:
+        raise ErreurDamos("La position de cette carte n'est pas prouvée : vérifie-la, puis confirme pour la modifier.")
+    if not isinstance(cellules, list) or not cellules or len(cellules) > c["cols"] * c["rows"]:
+        raise ErreurDamos("Aucune cellule à modifier.")
+    if not c["facteur"]:
+        raise ErreurDamos("Le Damos donne un facteur nul à cette carte : ses valeurs ne peuvent pas être converties.")
+    mini, maxi = _bornes(c)
+    gros = projet["gros_boutiste"]
+    ordre, taille, masque = "big" if gros else "little", c["taille"], c.get("masque", 0)
+    modifs = lire_modifs(data_dir, ident, sha)
+    bornees = 0
+    for element in cellules:
+        try:
+            ligne, col, valeur = element
+            ligne, col = int(ligne), int(col)
+        except (TypeError, ValueError):
+            raise ErreurDamos("Cellule mal désignée.")
+        if not (0 <= ligne < c["rows"] and 0 <= col < c["cols"]):
+            raise ErreurDamos("Cellule hors de la carte.")
+        adresse = r["adresse"] + damos.cellule(c, ligne, col) * taille
+        if adresse + taille > len(cible):
+            raise ErreurDamos("Cellule hors du fichier.")
+        origine = cible[adresse:adresse + taille]
+        actuel = modifs.get(adresse, origine)          # un autre réglage du même octet a pu être retouché
+        if valeur is None:
+            if masque:                                 # on ne rend que ses bits à elle
+                octets = ((int.from_bytes(actuel, ordre) & ~masque) | (int.from_bytes(origine, ordre) & masque)).to_bytes(taille, ordre)
+            else:
+                octets = origine
+        else:
+            if isinstance(valeur, bool) or not isinstance(valeur, (int, float)) or not math.isfinite(valeur):
+                raise ErreurDamos("Valeur illisible : tape un nombre.")
+            brut = (valeur - c["decalage"]) / c["facteur"]
+            if c.get("flottant"):
+                try:
+                    octets = struct.pack((">" if gros else "<") + "f", brut)
+                except (OverflowError, struct.error):
+                    raise ErreurDamos("Valeur trop grande pour cette cellule.")
+            else:
+                brut = math.floor(brut + 0.5)          # au plus proche, la moitié vers le haut
+                if brut < mini or brut > maxi:
+                    brut, bornees = max(mini, min(maxi, brut)), bornees + 1
+                if masque:
+                    brut = (int.from_bytes(actuel, ordre) & ~masque) | ((brut << _decale(masque)) & masque)
+                    octets = brut.to_bytes(taille, ordre)
+                else:
+                    octets = brut.to_bytes(taille, ordre, signed=c["signe"])
+        if octets == origine:
+            modifs.pop(adresse, None)
+        else:
+            modifs[adresse] = octets
+    if len(modifs) > RETOUCHES_MAX:
+        raise ErreurDamos("Trop de cellules retouchées sur ce fichier.")
+    _ecrire_modifs(data_dir, ident, sha, modifs)
+    return detail(projet, i, cible, resultats, modifs), bornees
+
+
+def annuler_modifs(data_dir, ident, sha, i=None):
+    """Rend leur valeur d'origine à toutes les cellules retouchées, ou à celles d'une seule carte."""
+    if i is None:
+        _ecrire_modifs(data_dir, ident, sha, {})
+        return
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    if not 0 <= i < len(projet["cartes"]):
+        raise ErreurDamos("Carte introuvable.")
+    c, a = projet["cartes"][i], resultats[i].get("adresse")
+    if a is None:
+        return
+    fin, masque, ordre = a + c["cols"] * c["rows"] * c["taille"], c.get("masque", 0), "big" if projet["gros_boutiste"] else "little"
+    modifs = {}
+    for k, o in lire_modifs(data_dir, ident, sha).items():
+        if not a <= k < fin:
+            modifs[k] = o
+        elif masque:
+            origine = cible[k:k + len(o)]
+            rendu = ((int.from_bytes(o, ordre) & ~masque) | (int.from_bytes(origine, ordre) & masque)).to_bytes(len(o), ordre)
+            if rendu != origine:
+                modifs[k] = rendu
+    _ecrire_modifs(data_dir, ident, sha, modifs)
+
+
+def preparer_fichier(data_dir, ident, sha):
+    """Fabrique le fichier retouché (checksums corrigés seulement si leur schéma est prouvé) et le garde pour le
+    téléchargement, dans la forme du fichier déposé : binaire, HEX ou S-Record.
+
+    Renvoie {taille, cellules, cartes, forme, checksum: {statut, note, pret}}."""
+    from matcher import checksum
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    modifs = lire_modifs(data_dir, ident, sha)
+    if not modifs:
+        raise ErreurDamos("Aucune retouche à enregistrer : le fichier est identique à celui que tu as déposé.")
+    retouche = appliquer(cible, modifs)
+    try:
+        res = checksum.apply(retouche, projet.get("infos", {}).get("calculateur") or "")
+    except Exception as e:                       # le correcteur ne doit jamais empêcher de récupérer son travail
+        res = {"status": "inconnu", "note": f"Contrôle des checksums impossible ({e}). Vérifie-les avant flash.",
+               "data": retouche, "ready": False}
+    final = bytes(res.get("data") or retouche)
+    if len(final) != len(retouche):
+        final = retouche
+    info = info_cible(data_dir, sha)
+    forme = info.get("forme", "bin")
+    if forme in ("hex", "srec"):                 # mêmes plages d'adresses que le fichier déposé, rien de plus
+        base = info["base"]
+        plages = info.get("segments") or [[base, len(final)]]
+        final = (memoire.ecrire_hex if forme == "hex" else memoire.ecrire_srec)([(a, final[a - base:a - base + n]) for a, n in plages])
+    _ecrire(_chemin_modifs(data_dir, ident, sha, ".modifie.bin"), final)
+    resume = resume_modifs(projet, resultats, modifs, cible)
+    return {"taille": len(final), "cellules": resume["cellules"], "cartes": len(resume["cartes"]), "forme": forme,
+            "checksum": {"statut": res.get("status", "inconnu"), "note": res.get("note", ""), "pret": bool(res.get("ready"))}}
+
+
+def fichier_modifie(data_dir, ident, sha):
+    """Le fichier préparé par preparer_fichier."""
+    try:
+        with open(_chemin_modifs(data_dir, ident, sha, ".modifie.bin"), "rb") as fh:
+            return fh.read()
+    except OSError:
+        raise ErreurDamos("Fichier modifié à préparer de nouveau (une retouche a été faite depuis).")
 
 
 def export_csv(projet, resultats=None, sep=";"):
