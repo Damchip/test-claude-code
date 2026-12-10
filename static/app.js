@@ -4598,7 +4598,7 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set() };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null };
 const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
@@ -4710,7 +4710,7 @@ async function loadDamos(garder) {
 
 async function dmChoisir() {
   DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.modifs = null; DM.prepare = null; DM.sel = null;
-  DM.confirmees = new Set(); dmBandeau();
+  DM.confirmees = new Set(); DM.autre = null; dmBandeau(); dmComparaison();
   $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
   $("#dm_seul").classList.add("hidden");
   const m = DM.liste.find(x => x.id === DM.id);
@@ -4797,7 +4797,7 @@ function dmFiltrer() {
     }
     if (!garde) continue;
     if ((type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type)
-      || (statut === "retouche" ? !l[DM_C.retouches] : statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
+      || (statut === "autre" ? !(DM.autre && DM.autre.diff.has(l[DM_C.i])) : statut === "retouche" ? !l[DM_C.retouches] : statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
       || (dossier && !l[DM_C.dossiers].includes(+dossier))) { masques++; continue; }
     (approche ? approchants : adresse === 2 ? parAdresseFichier : adresse ? parAdresse : exacts).push(l);
   }
@@ -4816,7 +4816,7 @@ function dmFiltrer() {
     const st = DM_STATUTS[l[DM_C.statut]];
     return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td><td>${esc(l[DM_C.desc])}</td>
       <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmAdr(l[DM_C.adrDamos])}</td>`
-      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}</td>` : "") + "</tr>";
+      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}${DM.autre && DM.autre.diff.has(l[DM_C.i]) ? ` <span class="badge dm-autre-pastille" title="Cellules différentes dans l'autre fichier">≠ ${DM.autre.diff.get(l[DM_C.i]).cellules}</span>` : ""}</td>` : "") + "</tr>";
   }).join("") + "</tbody></table>" : "";
 }
 
@@ -4833,8 +4833,8 @@ async function dmOuvrir(i) {
   if (tr) tr.classList.add("sel");
   $("#dm_detail").innerHTML = '<div class="muted small">Lecture…</div>';
   try {
-    DM.detail = await dmJSON(`/damos/${DM.id}/carte/${i}` + (DM.cible ? `?cible=${DM.cible.sha}` : ""));
-    DM.vue = DM.detail.valeurs.z_cible ? "fichier" : "damos";
+    DM.detail = await dmJSON(`/damos/${DM.id}/carte/${i}` + (DM.cible ? `?cible=${DM.cible.sha}` + (DM.autre ? `&autre=${DM.autre.sha}` : "") : ""));
+    DM.vue = DM.detail.valeurs.z_cible ? (DM.autre && DM.autre.diff.has(i) ? "ecart_autre" : "fichier") : "damos";
     DM.sel = null;
     dmDetail();
   } catch (e) { $("#dm_detail").innerHTML = `<div class="muted small">${esc(e.message)}</div>`; }
@@ -4846,6 +4846,34 @@ const DM_EXPLICATIONS = {
   deduite: "Position plausible mais pas prouvée (déduite de ses voisines, ou valeur seule au bord d'un bloc déplacé) : à vérifier avant de modifier.",
   introuvable: "Non retrouvée dans ce fichier : seules les valeurs du Damos sont affichées.",
 };
+
+/* Dépose le fichier à modifier (ou reprend celui que « Trouver le Damos » a déjà déposé) et cherche les cartes. */
+async function dmAnalyser(fd) {
+  $("#dm_out").textContent = "Recherche des cartes… (de quelques secondes à une minute)"; $("#dm_analyser").disabled = true;
+  try {
+    const d = await dmJSON(`/damos/${DM.id}/analyser`, { method: "POST", body: fd });
+    DM.cible = d.cible; DM.carte = null; $("#dm_detail").innerHTML = ""; $("#dm_out").textContent = "";
+    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; dmBandeau(); dmComparaison();
+    $("#dm_seul").classList.remove("hidden");
+    dmAfficher(d);
+  } catch (e) { $("#dm_out").textContent = e.message; }
+  $("#dm_analyser").disabled = false;
+}
+
+/* Ligne « Comparer avec un autre fichier » : visible une fois le fichier à modifier analysé ; résumé de la comparaison. */
+function dmComparaison() {
+  $("#dm_comparer_row").classList.toggle("hidden", !DM.cible);
+  $("#dm_comparer_fin").classList.toggle("hidden", !DM.autre);
+  const out = $("#dm_comparer_out");
+  if (!DM.autre) { out.textContent = ""; return; }
+  const b = DM.autre.bilan, n = b.differentes.length;
+  out.innerHTML = `<b>${n} carte${n > 1 ? "s" : ""} différente${n > 1 ? "s" : ""}</b> entre ${esc(DM.cible.nom)} et ${esc(DM.autre.nom)}
+    (${b.comparees} comparées${b.non_comparees ? `, ${b.non_comparees} non retrouvées donc non comparées` : ""})`
+    + (b.mode === "memes_adresses"
+      ? ` · ${b.octets_differents} octet${b.octets_differents > 1 ? "s" : ""} différent${b.octets_differents > 1 ? "s" : ""}`
+        + (b.hors_cartes ? `, dont <b>${b.hors_cartes} hors des cartes retrouvées</b> <span title="Checksums, zones que le Damos ne décrit pas, cartes non retrouvées">(${b.plages_hors.slice(0, 6).map(p => dmAdr(p[0], true)).join(", ")}${b.plages_hors_total > 6 ? "…" : ""})</span>` : ", tous dans des cartes retrouvées")
+      : " · les deux fichiers n'ont pas le même découpage : les cartes ont été cherchées dans chacun");
+}
 
 /* ----- Éditeur : sélection de cellules et retouches du fichier à modifier ----- */
 const dmEditable = () => !!(DM.cible && DM.detail && DM.detail.adresse != null && DM.detail.valeurs.z_cible);
@@ -4963,24 +4991,29 @@ function dmDetail() {
   const c = DM.detail, v = c.valeurs;
   const zF = v.z_cible, zO = v.z_origine || v.z_cible;              // fichier (retouché s'il l'est), fichier d'origine
   const fichier = DM.vue !== "damos" && zF;
-  const z = DM.vue === "damos" || !zF ? v.z : zF;
+  const zA = v.z_autre || null;                                    // le second fichier, s'il y a une comparaison
+  if ((DM.vue === "autre" || DM.vue === "ecart_autre") && !zA) DM.vue = "fichier";
+  const z = DM.vue === "damos" || !zF ? v.z : DM.vue === "autre" ? zA : zF;
   const x = (fichier && v.x_cible) || v.x, y = (fichier && v.y_cible) || v.y;
-  const ecart = (DM.vue === "ecart" || DM.vue === "origine") && zF;
-  const refEcart = DM.vue === "origine" ? zO : v.z;
+  const ecart = (DM.vue === "ecart" || DM.vue === "origine" || DM.vue === "ecart_autre") && zF;
+  const refEcart = DM.vue === "origine" ? zO : DM.vue === "ecart_autre" ? zF : v.z;
   const editable = dmEditable();
   let mini = Infinity, maxi = -Infinity;
   for (const ligne of z) for (const n of ligne) { if (n == null) continue; if (n < mini) mini = n; if (n > maxi) maxi = n; }
-  let differentes = 0, retouchees = 0;
+  let differentes = 0, retouchees = 0, autres = 0;
   const cellule = (r, k) => {
     const n = z[r][k], ref = v.z[r][k], f = zF ? zF[r][k] : null, o = zO ? zO[r][k] : null;
     const differe = f != null && f !== ref, retouche = !!v.z_origine && f !== o;
     if (differe) differentes++;
     if (retouche) retouchees++;
+    const a = zA ? zA[r][k] : null, autre = zA != null && a !== f;
+    if (autre) autres++;
     const t = n == null ? null : maxi > mini ? (n - mini) / (maxi - mini) : 0.5;
-    const base = ecart ? refEcart[r][k] : null;
-    const texte = ecart ? (f != null && base != null && f !== base ? (f - base > 0 ? "+" : "") + dmNombre(f - base, Math.max(c.decimales, 1)) : "·") : dmNombre(n, c.decimales);
-    const bulle = [retouche ? `origine : ${dmNombre(o, c.decimales)}` : "", differe ? `Damos : ${dmNombre(ref, c.decimales)}` : ""].filter(Boolean).join(" · ");
-    return `<td data-r="${r}" data-k="${k}" class="${differe ? "dm-diff" : ""}${retouche ? " dm-ret" : ""}" style="background:hsla(${Math.round(210 - 210 * (t || 0))},70%,45%,${ecart || t == null ? 0 : .28})"
+    const base = ecart ? refEcart[r][k] : null, val = DM.vue === "ecart_autre" ? a : f;
+    const texte = ecart ? (val != null && base != null && val !== base ? (val - base > 0 ? "+" : "") + dmNombre(val - base, Math.max(c.decimales, 1)) : "·") : dmNombre(n, c.decimales);
+    const bulle = [retouche ? `origine : ${dmNombre(o, c.decimales)}` : "", differe ? `Damos : ${dmNombre(ref, c.decimales)}` : "",
+      autre ? `fichier : ${dmNombre(f, c.decimales)} · autre fichier : ${dmNombre(a, c.decimales)}` : ""].filter(Boolean).join(" · ");
+    return `<td data-r="${r}" data-k="${k}" class="${differe ? "dm-diff" : ""}${retouche ? " dm-ret" : ""}${autre && (DM.vue === "autre" || DM.vue === "ecart_autre") ? " dm-autre" : ""}" style="background:hsla(${Math.round(210 - 210 * (t || 0))},70%,45%,${ecart || t == null ? 0 : .28})"
       title="${bulle}">${texte}</td>`;
   };
   const ax = c.axes.x, ay = c.axes.y;
@@ -5013,7 +5046,9 @@ function dmDetail() {
       ${zF ? `<button type="button" class="${DM.vue === "fichier" ? "" : "ghost"} sm" data-vue="fichier">Valeurs du fichier</button>
         <button type="button" class="${DM.vue === "damos" ? "" : "ghost"} sm" data-vue="damos">Valeurs du Damos</button>
         <button type="button" class="${DM.vue === "ecart" ? "" : "ghost"} sm" data-vue="ecart" data-compte="damos">Écart avec le Damos</button>
-        <button type="button" class="${DM.vue === "origine" ? "" : "ghost"} sm" data-vue="origine" data-compte="origine">Écart avec l'origine</button>` : ""}
+        <button type="button" class="${DM.vue === "origine" ? "" : "ghost"} sm" data-vue="origine" data-compte="origine">Écart avec l'origine</button>
+        ${zA ? `<button type="button" class="${DM.vue === "autre" ? "" : "ghost"} sm" data-vue="autre">Autre fichier</button>
+          <button type="button" class="${DM.vue === "ecart_autre" ? "" : "ghost"} sm" data-vue="ecart_autre" data-compte="autre">Écart avec l'autre fichier</button>` : ""}` : ""}
       <button type="button" class="ghost sm" id="dm_copie_tab">Copier le tableau</button>
       <span id="dm_copie_out" class="muted small"></span>
     </div>
@@ -5030,7 +5065,7 @@ function dmDetail() {
         Les cellules retouchées sont sur fond orange ; celles qui diffèrent du Damos sont encadrées.</div>` : DM.cible && c.adresse == null ? '<div class="muted small dm-aide">Carte non retrouvée dans ton fichier : elle ne peut pas être modifiée ici.</div>' : ""}
     <div class="dm-valeurs-wrap">${table}</div>`;
   for (const b of document.querySelectorAll("#dm_detail [data-compte]")) {
-    const n = b.dataset.compte === "damos" ? differentes : retouchees;
+    const n = b.dataset.compte === "damos" ? differentes : b.dataset.compte === "autre" ? autres : retouchees;
     b.textContent += ` (${n} cellule${n > 1 ? "s" : ""})`;
     b.disabled = !n;
   }
@@ -5085,19 +5120,55 @@ if ($("#dm_sel")) {
     try { await postJSON(`/damos/${DM.id}/supprimer`, {}); DM.charge = false; DM.id = ""; loadDamos(); }
     catch (e) { $("#dm_out").textContent = e.message; }
   };
-  $("#dm_analyser").onclick = async () => {
+  $("#dm_analyser").onclick = () => {
     const f = $("#dm_fichier").files[0];
     if (!f) { $("#dm_out").textContent = "Choisis le fichier à modifier."; return; }
     const fd = new FormData(); fd.append("fichier", f);
-    $("#dm_out").textContent = "Recherche des cartes… (de quelques secondes à une minute)"; $("#dm_analyser").disabled = true;
+    dmAnalyser(fd);
+  };
+  $("#dm_trouver").onclick = async () => {
+    const f = $("#dm_fichier").files[0], out = $("#dm_trouves");
+    if (!f) { $("#dm_out").textContent = "Choisis d'abord le fichier du véhicule."; return; }
+    const fd = new FormData(); fd.append("fichier", f);
+    out.innerHTML = '<span class="muted small">Comparaison avec les Damos de la bibliothèque…</span>'; $("#dm_trouver").disabled = true;
     try {
-      const d = await dmJSON(`/damos/${DM.id}/analyser`, { method: "POST", body: fd });
-      DM.cible = d.cible; DM.carte = null; $("#dm_detail").innerHTML = ""; $("#dm_out").textContent = "";
-      DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); dmBandeau();
-      $("#dm_seul").classList.remove("hidden");
-      dmAfficher(d);
-    } catch (e) { $("#dm_out").textContent = e.message; }
-    $("#dm_analyser").disabled = false;
+      const d = await dmJSON("/damos/reconnaitre", { method: "POST", body: fd });
+      const bons = d.damos.filter(x => x.score >= 10);
+      out.innerHTML = bons.length ? `<div class="muted small">Damos qui ressemblent à <b>${esc(d.cible.nom)}</b> — part des repères du Damos retrouvés dans le fichier :</div>` + bons.map(x =>
+        `<div><button type="button" class="${x.id === bons[0].id ? "" : "ghost"} sm" data-damos="${x.id}" data-sha="${d.cible.sha}" data-nom="${esc(d.cible.nom)}">Utiliser</button>
+          <b>${esc(x.titre)}</b> — ${x.score} % <span class="muted small">(${x.trouves} repères sur ${x.blocs})
+          ${x.score >= 97 ? "· même logiciel" : x.score >= 50 ? "· même calculateur, autre version du logiciel" : "· ressemblance partielle"}</span></div>`).join("")
+        : `<span class="muted small">Aucun Damos de la bibliothèque ne correspond à ${esc(d.cible.nom)}${d.damos.length ? "" : " (la bibliothèque est vide)"}.</span>`;
+    } catch (e) { out.textContent = e.message; }
+    $("#dm_trouver").disabled = false;
+  };
+  $("#dm_trouves").addEventListener("click", async e => {
+    const b = e.target.closest("[data-damos]");
+    if (!b) return;
+    $("#dm_sel").value = b.dataset.damos;
+    await dmChoisir();
+    const fd = new FormData(); fd.append("sha", b.dataset.sha); fd.append("nom", b.dataset.nom);
+    dmAnalyser(fd);
+  });
+  $("#dm_comparer").onclick = async () => {
+    const f = $("#dm_autre").files[0], out = $("#dm_comparer_out");
+    if (!f) { out.textContent = "Choisis le fichier à comparer."; return; }
+    const fd = new FormData(); fd.append("fichier", f);
+    out.textContent = "Comparaison…"; $("#dm_comparer").disabled = true;
+    try {
+      const d = await dmJSON(`/damos/${DM.id}/comparer?cible=${DM.cible.sha}`, { method: "POST", body: fd });
+      DM.autre = { sha: d.autre.sha, nom: d.autre.nom, bilan: d, diff: new Map(d.differentes.map(x => [x.i, x])) };
+      $("#dm_statut").value = d.differentes.length ? "autre" : "";
+      $("#dm_q").value = ""; DM.carte = null; $("#dm_detail").innerHTML = "";
+      dmComparaison(); dmFiltrer();
+    } catch (e) { out.textContent = e.message; }
+    $("#dm_comparer").disabled = false;
+  };
+  $("#dm_comparer_fin").onclick = () => {
+    DM.autre = null; $("#dm_autre").value = "";
+    if ($("#dm_statut").value === "autre") $("#dm_statut").value = "";
+    dmComparaison(); dmFiltrer();
+    if (DM.carte != null) dmOuvrir(DM.carte);
   };
   $("#dm_seul").onclick = () => { $("#dm_fichier").value = ""; dmChoisir(); };
   // --- éditeur : sélection à la souris, opérations, clavier

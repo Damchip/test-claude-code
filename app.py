@@ -51,7 +51,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.74.0"
+APP_VERSION = "1.75.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3181,22 +3181,40 @@ def damos_cartes(ident):
                         "base": projet["base"], "taille_binaire": len(projet["binaire"]), "source": projet["source"]})
 
 
+@app.route("/damos/reconnaitre", methods=["POST"])
+def damos_reconnaitre():
+    """Dépose un fichier et classe les Damos de la bibliothèque du plus au moins ressemblant."""
+    if not _damos_autorise():
+        return _damos_refus()
+    f = request.files.get("fichier")
+    if not f:
+        return jsonify({"error": "Choisis le fichier du véhicule."}), 400
+    try:
+        sha = damos_bib.deposer_cible(DATA_DIR, f.read())
+        return jsonify({"cible": {"sha": sha, "nom": os.path.basename(f.filename or "")[:200]},
+                        "damos": damos_bib.reconnaitre(DATA_DIR, sha)})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.route("/damos/<ident>/analyser", methods=["POST"])
 def damos_analyser(ident):
     """Dépose le fichier à modifier et y cherche toutes les cartes du Damos."""
     if not _damos_autorise():
         return _damos_refus()
     f = request.files.get("fichier")
-    if not f:
+    deja = (request.form.get("sha") or "").strip()            # fichier déjà déposé (« Trouver le Damos ») : pas de second envoi
+    if not f and not deja:
         return jsonify({"error": "Choisis le fichier à modifier."}), 400
     try:
-        sha = damos_bib.deposer_cible(DATA_DIR, f.read())
+        sha = damos_bib.deposer_cible(DATA_DIR, f.read()) if f else deja
         projet, cible, resultats = damos_bib.analyser(DATA_DIR, ident, sha)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
+    nom_cible = os.path.basename((f.filename if f else request.form.get("nom")) or "")[:200]
     from matcher import damos as recherche
     modifs = damos_bib.lire_modifs(DATA_DIR, ident, sha)        # le même fichier redéposé retrouve ses retouches
-    return _damos_json({"cible": {"sha": sha, "nom": os.path.basename(f.filename or "")[:200], "taille": len(cible),
+    return _damos_json({"cible": {"sha": sha, "nom": nom_cible, "taille": len(cible),
                                   "meme_taille": len(cible) == len(projet["binaire"]),
                                   "base": damos_bib.base_cible(DATA_DIR, projet, sha),
                                   "forme": damos_bib.info_cible(DATA_DIR, sha).get("forme", "bin")},
@@ -3213,11 +3231,30 @@ def damos_carte(ident, i):
         sha = request.args.get("cible") or ""
         projet, cible, resultats = _damos_contexte(ident, sha)
         modifs = damos_bib.lire_modifs(DATA_DIR, ident, sha) if sha else None
-        fiche = damos_bib.detail(projet, i, cible, resultats, modifs)
+        autre, res_autre = None, None
+        if sha and request.args.get("autre"):
+            _, autre, res_autre, _ = damos_bib.comparer(DATA_DIR, ident, sha, request.args.get("autre"))
+        fiche = damos_bib.detail(projet, i, cible, resultats, modifs, autre, res_autre)
         fiche["base_cible"] = damos_bib.base_cible(DATA_DIR, projet, sha) if sha else 0
         return jsonify(fiche)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 404
+
+
+@app.route("/damos/<ident>/comparer", methods=["POST"])
+def damos_comparer(ident):
+    """Dépose un second fichier et liste les cartes du Damos qui diffèrent entre lui et le fichier à modifier."""
+    if not _damos_autorise():
+        return _damos_refus()
+    f = request.files.get("fichier")
+    if not f:
+        return jsonify({"error": "Choisis le fichier à comparer."}), 400
+    try:
+        sha_autre = damos_bib.deposer_cible(DATA_DIR, f.read())
+        _, autre, _, bilan = damos_bib.comparer(DATA_DIR, ident, request.args.get("cible") or "", sha_autre)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"autre": {"sha": sha_autre, "nom": os.path.basename(f.filename or "")[:200], "taille": len(autre)}} | bilan)
 
 
 def _damos_modifs(ident, sha):

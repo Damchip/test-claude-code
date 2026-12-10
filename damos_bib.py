@@ -5,6 +5,7 @@ Tout est rangé dans data/damos/ (jamais dans le dépôt du logiciel, jamais env
     <id>.meta.json   ce qu'il faut pour la liste (véhicule, calculateur, nombre de cartes…)
     <id>.json.gz     les cartes du projet
     <id>.bin.gz      le binaire contenu dans le projet (sert de référence pour retrouver les cartes)
+    <id>.empreinte.json   quelques dizaines de morceaux reconnaissables du binaire, pour dire si un fichier lui correspond
     cibles/<sha>.bin               un fichier déposé pour analyse (effacé après 48 h)
     cibles/<sha>.<id>.json.gz      le résultat de sa comparaison avec un Damos
     cibles/<sha>.<id>.modifs.json  les retouches faites dans l'éditeur (le fichier déposé, lui, n'est jamais modifié)
@@ -173,6 +174,7 @@ def importer(data_dir, fichier, contenu, mem=None, nom_memoire=""):
     _ecrire(_chemin(data_dir, ident, ".bin.gz"), gzip.compress(projet["binaire"], 6))
     _ecrire(_chemin(data_dir, ident, ".json.gz"), gzip.compress(json.dumps(corps, ensure_ascii=False).encode("utf-8"), 6))
     _ecrire(_chemin(data_dir, ident, ".meta.json"), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
+    _ecrire(_chemin(data_dir, ident, ".empreinte.json"), json.dumps(_empreinte(projet)).encode("utf-8"))
     _projets.pop(ident, None)
     return meta
 
@@ -227,7 +229,7 @@ def charger(data_dir, ident):
 
 def supprimer(data_dir, ident):
     fiche(data_dir, ident)
-    for ext in (".meta.json", ".json.gz", ".bin.gz"):
+    for ext in (".meta.json", ".json.gz", ".bin.gz", ".empreinte.json"):
         try:
             os.remove(_chemin(data_dir, ident, ext))
         except OSError:
@@ -240,6 +242,63 @@ def supprimer(data_dir, ident):
             except OSError:
                 pass
     _projets.pop(ident, None)
+
+
+# --- reconnaître le Damos d'un fichier -------------------------------------------------------------
+
+EMPREINTE_BLOCS = 60
+EMPREINTE_OCTETS = 24
+
+
+def _empreinte(projet):
+    """Des morceaux reconnaissables du binaire du Damos : le début de cartes, courbes et axes, pris tout au long de la
+    calibration. Un fichier du même logiciel les contient presque tous ; un autre calculateur, aucun.
+
+    Renvoie une liste de textes hexadécimaux."""
+    binaire, vus, candidats = projet["binaire"], set(), []
+    for c in projet["cartes"]:
+        zones = [(c["adresse"], c["cols"] * c["rows"] * c["taille"])]
+        zones += [(c[k]["adresse"], n * c[k]["taille"]) for k, n in (("x", c["cols"]), ("y", c["rows"])) if "adresse" in c.get(k, {})]
+        for a, n in zones:
+            if n < EMPREINTE_OCTETS or a in vus:
+                continue
+            vus.add(a)
+            bloc = binaire[a:a + EMPREINTE_OCTETS]
+            if len(set(bloc)) >= 8:                        # ni plateau ni rampe pauvre : quelque chose de propre à ce logiciel
+                candidats.append((a, bloc))
+    candidats.sort()
+    pas = max(1, len(candidats) // EMPREINTE_BLOCS)
+    return [bloc.hex() for _, bloc in candidats[::pas][:EMPREINTE_BLOCS]]
+
+
+def empreinte(data_dir, ident):
+    """L'empreinte d'un Damos de la bibliothèque (calculée et gardée s'il a été importé avant la 1.75)."""
+    chemin = _chemin(data_dir, ident, ".empreinte.json")
+    try:
+        with open(chemin, encoding="utf-8") as fh:
+            return [bytes.fromhex(b) for b in json.load(fh)]
+    except (OSError, ValueError):
+        blocs = _empreinte(charger(data_dir, ident))
+        _ecrire(chemin, json.dumps(blocs).encode("utf-8"))
+        return [bytes.fromhex(b) for b in blocs]
+
+
+def reconnaitre(data_dir, sha):
+    """Les Damos de la bibliothèque, du plus au moins ressemblant au fichier déposé.
+
+    Renvoie [{id, titre, blocs, trouves, score}] — score : part des morceaux de l'empreinte présents dans le fichier."""
+    cible = lire_cible(data_dir, sha)
+    out = []
+    for m in lister(data_dir):
+        try:
+            blocs = empreinte(data_dir, m["id"])
+        except ErreurDamos:
+            continue
+        trouves = sum(1 for b in blocs if b in cible)
+        out.append({"id": m["id"], "titre": m["titre"], "blocs": len(blocs), "trouves": trouves,
+                    "score": round(100 * trouves / len(blocs)) if blocs else 0,
+                    "meme_taille": m.get("taille_binaire") == len(cible)})
+    return sorted(out, key=lambda x: (-x["score"], x["titre"].lower()))
 
 
 # --- fichiers à modifier ---------------------------------------------------------------------------
@@ -345,6 +404,102 @@ def analyser(data_dir, ident, sha):
     return projet, cible, resultats
 
 
+# --- comparer deux fichiers avec les noms du Damos --------------------------------------------------
+
+def _meme_decoupage(a, b, debut=0, fin=None):
+    """Deux fichiers de même taille dont la calibration (de « debut » à « fin ») est presque partout identique : l'un
+    est la version retouchée de l'autre, les cartes y sont aux mêmes adresses. Les zones vides (FF, 00), identiques
+    dans n'importe quels fichiers, ne comptent pas."""
+    if len(a) != len(b) or not a:
+        return False
+    if a == b:
+        return True
+    fin = len(a) if fin is None else min(fin, len(a))
+    pas = max(64, (fin - debut) // 4096)
+    egaux = total = 0
+    for o in range(debut, fin - 64, pas):
+        u = a[o:o + 64]
+        if u.count(u[0]) == 64:
+            continue
+        total += 1
+        egaux += u == b[o:o + 64]
+    return total >= 8 and egaux >= 0.9 * total
+
+
+def comparer(data_dir, ident, sha, sha_autre):
+    """Les cartes du Damos dont les valeurs diffèrent entre le fichier déposé et un autre fichier (son fichier modifié,
+    par exemple).
+
+    Renvoie (projet, autre fichier, résultats de l'autre, bilan) — bilan : {mode, comparees, non_comparees,
+    differentes: [{i, cellules, total, ecart_min, ecart_max}]}. mode « memes_adresses » quand l'autre fichier est une
+    version retouchée du premier (les cartes sont lues aux mêmes adresses), « recherche » sinon."""
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    autre = lire_cible(data_dir, sha_autre)
+    situees = [(r["adresse"], r["adresse"] + c["cols"] * c["rows"] * c["taille"]) for c, r in zip(projet["cartes"], resultats)
+               if r.get("adresse") is not None]
+    if situees and _meme_decoupage(cible, autre, min(x[0] for x in situees), max(x[1] for x in situees)):
+        mode, res_autre = "memes_adresses", resultats
+    else:
+        mode = "recherche"
+        _, _, res_autre = analyser(data_dir, ident, sha_autre)
+    differentes, comparees, non = [], 0, 0
+    for i, (c, r, r2) in enumerate(zip(projet["cartes"], resultats, res_autre)):
+        a, b = r.get("adresse"), r2.get("adresse")
+        if a is None or b is None:
+            non += 1
+            continue
+        comparees += 1
+        n = c["cols"] * c["rows"] * c["taille"]
+        if cible[a:a + n] == autre[b:b + n] and not c.get("masque"):
+            continue
+        u = damos._physique(damos._brutes(c, cible, a, projet["gros_boutiste"]) or [], c["facteur"], c["decalage"])
+        v = damos._physique(damos._brutes(c, autre, b, projet["gros_boutiste"]) or [], c["facteur"], c["decalage"])
+        ecarts = [q - p for p, q in zip(u, v) if p is not None and q is not None and p != q]
+        cellules = sum(1 for p, q in zip(u, v) if p != q)
+        if cellules:
+            differentes.append({"i": i, "cellules": cellules, "total": c["cols"] * c["rows"],
+                                "ecart_min": _fini(min(ecarts)) if ecarts else None, "ecart_max": _fini(max(ecarts)) if ecarts else None})
+    bilan = {"mode": mode, "comparees": comparees, "non_comparees": non, "differentes": differentes}
+    if mode == "memes_adresses":
+        bilan |= _octets_differents(projet, cible, autre, resultats)
+    return projet, autre, res_autre, bilan
+
+
+def _octets_differents(projet, a, b, resultats):
+    """Entre deux fichiers de même découpage : combien d'octets diffèrent, et combien hors des cartes retrouvées
+    (checksums, zones que le Damos ne décrit pas, cartes non retrouvées). Renvoie {octets_differents, hors_cartes,
+    plages_hors: [[début, fin]]} — plages regroupées, vingt au plus."""
+    positions = []
+    for o in range(0, len(a), 65536):
+        u, v = a[o:o + 65536], b[o:o + 65536]
+        if u != v:
+            positions += [o + k for k, (p, q) in enumerate(zip(u, v)) if p != q]
+            if len(positions) > 500000:
+                break
+    plages = []
+    for c, r in zip(projet["cartes"], resultats):
+        if r.get("adresse") is not None:
+            plages.append((r["adresse"], r["adresse"] + c["cols"] * c["rows"] * c["taille"]))
+    plages.sort()
+    debuts = [p[0] for p in plages]
+    fins_max, m = [], 0
+    for _, fin in plages:
+        m = max(m, fin)
+        fins_max.append(m)
+    hors = []
+    for pos in positions:
+        k = bisect.bisect_right(debuts, pos) - 1
+        if k < 0 or fins_max[k] <= pos:
+            hors.append(pos)
+    groupes = []
+    for pos in hors:
+        if groupes and pos - groupes[-1][1] <= 16:
+            groupes[-1][1] = pos + 1
+        else:
+            groupes.append([pos, pos + 1])
+    return {"octets_differents": len(positions), "hors_cartes": len(hors), "plages_hors": groupes[:20], "plages_hors_total": len(groupes)}
+
+
 # --- ce que l'interface affiche --------------------------------------------------------------------
 
 COLONNES = ("i", "nom", "desc", "type", "cols", "rows", "unite", "dossiers", "adresse_damos", "adresse", "statut",
@@ -387,8 +542,10 @@ def dossiers_utilises(projet):
     return sorted(((k, _nom_dossier(projet, k) or f"dossier {k}", v) for k, v in n.items()), key=lambda x: x[1].lower())
 
 
-def detail(projet, i, cible=None, resultats=None, modifs=None):
+def detail(projet, i, cible=None, resultats=None, modifs=None, autre=None, resultats_autre=None):
     """Tout ce qu'il faut pour afficher une carte : définition, valeurs du Damos et du fichier, adresses.
+
+    autre / resultats_autre : un second fichier à comparer ; ses valeurs sont rendues dans « z_autre ».
 
     Avec des retouches (modifs), « z_cible » donne les valeurs retouchées et « z_origine » celles du fichier déposé
     (None si la carte n'a pas été retouchée)."""
@@ -409,6 +566,9 @@ def detail(projet, i, cible=None, resultats=None, modifs=None):
             if retouches:
                 v["z_origine"], v["z_cible"] = v["z_cible"], retouche
     mini, maxi = _etendue(c)
+    v["z_autre"] = None
+    if autre is not None and resultats_autre and resultats_autre[i].get("adresse") is not None:
+        v["z_autre"] = damos.valeurs_carte(projet, c, autre, resultats_autre[i])["z_cible"]
     axes = {}
     for k in ("x", "y"):
         if k in c:

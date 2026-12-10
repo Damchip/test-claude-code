@@ -3,6 +3,19 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.75.0
+**Onglet Damos : trouver le Damos d'un fichier, et comparer deux fichiers avec les noms du Damos**
+- **Trouver le Damos de ce fichier** : dépose l'ORI du véhicule, l'outil classe les Damos de la bibliothèque (part des
+  repères de chaque Damos retrouvés dans le fichier) et dit s'il s'agit du même logiciel ou d'une autre version.
+  *Utiliser* sélectionne le Damos et lance la recherche des cartes sans renvoyer le fichier.
+- **Comparer avec un autre fichier** : liste des cartes nommées dont les valeurs diffèrent entre le fichier à modifier
+  et un second fichier (nombre de cellules, écart mini et maxi) ; filtre « Différentes de l'autre fichier » ; vues
+  *Autre fichier* et *Écart avec l'autre fichier* sur la fiche.
+- Quand le second fichier est une version retouchée du premier : nombre d'octets différents, et **adresses de ceux
+  qui tombent hors des cartes retrouvées** (checksums, zones non décrites). Les cartes non retrouvées ne sont pas
+  comparées, et leur nombre est indiqué.
+- Les Damos importés avant cette version reçoivent leurs repères à la première utilisation.
+
 ## v1.74.0
 **Onglet Damos : éditeur — retoucher les cartes directement sur le fichier à modifier**
 - La fiche d'une carte retrouvée est **modifiable** : sélection d'une cellule ou d'une zone (glisser, Maj+clic), valeur

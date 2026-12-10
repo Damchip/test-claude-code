@@ -671,10 +671,18 @@
         <div class="patch-row">
           <label>Fichier à modifier (.bin, .hex, .s19…) <input type="file" id="dm_fichier"></label>
           <button id="dm_analyser" type="button">Rechercher les cartes</button>
+          <button id="dm_trouver" class="ghost" type="button" title="Dit quel Damos de la bibliothèque correspond à ce fichier">Trouver le Damos de ce fichier</button>
           <button id="dm_seul" class="ghost sm hidden" type="button">Revenir au Damos seul</button>
           <span id="dm_out" class="muted small"></span>
         </div>
+        <div id="dm_trouves" class="dm-trouves"></div>
         <div id="dm_bilan" class="dm-bilan"></div>
+        <div id="dm_comparer_row" class="patch-row dm-comparer hidden">
+          <label>Comparer avec un autre fichier (ton fichier modifié, par exemple) <input type="file" id="dm_autre"></label>
+          <button id="dm_comparer" class="ghost" type="button">Comparer</button>
+          <button id="dm_comparer_fin" class="ghost sm hidden" type="button">Arrêter la comparaison</button>
+          <span id="dm_comparer_out" class="muted small"></span>
+        </div>
         <div id="dm_modifs" class="dm-modifs hidden"></div>
         <div id="dm_filtres" class="patch-row dm-filtres hidden">
           <input type="search" id="dm_q" placeholder="Chercher : nom, description (plusieurs mots : advance lambda) ou adresse, même incomplète (F362F0, f362, 0x7362F0)" autocomplete="off">
@@ -685,7 +693,7 @@
           <label id="dm_statut_wrap">Résultat <select id="dm_statut">
             <option value="">Tous</option><option value="trouve">Retrouvées</option><option value="identique">À l'identique</option>
             <option value="modifiee">Valeurs différentes</option><option value="deduite">Position déduite</option>
-            <option value="introuvable">Introuvables</option><option value="retouche">Retouchées</option>
+            <option value="introuvable">Introuvables</option><option value="retouche">Retouchées</option><option value="autre">Différentes de l'autre fichier</option>
           </select></label>
           <label>Dossier <select id="dm_dossier"></select></label>
           <label id="dm_winols_wrap" class="dm-case hidden" title="WinOLS ajoute l'adresse de base de la mémoire à la position dans le fichier">

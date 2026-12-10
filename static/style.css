@@ -572,6 +572,11 @@ table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
 .dm-edit input{width:110px;font-family:var(--mono)}
 .dm-aide{margin:0 0 8px}
 .badge.dm-pastille{border-color:#ff7a1a;color:#ff7a1a}
+.badge.dm-autre-pastille{border-color:#5aa9ff;color:#5aa9ff}
+.dm-valeurs td.dm-autre{outline:2px solid #5aa9ff;outline-offset:-2px}
+.dm-trouves{margin:4px 0 8px;font-size:13px;line-height:2}
+.dm-trouves:empty{display:none}
+.dm .patch-row.dm-comparer{margin:2px 0 8px;gap:8px;align-items:flex-end}
 .role-technicien .dm-admin,.role-technicien #dm_reglage input{display:none}
 a.btn{display:inline-block;text-decoration:none;padding:5px 10px;border:1px solid var(--line);border-radius:8px;color:var(--ink);font-size:12.5px}
 a.btn:hover{border-color:var(--accent)}

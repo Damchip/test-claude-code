@@ -411,6 +411,23 @@ côtés, le fichier reste identique au Damos jusqu'à du contenu reconnaissable,
 tel quel un peu plus loin (tableaux de structures identiques). Sinon elle est « position déduite » — à vérifier —
 ou introuvable.
 
+### Trouver le Damos d'un fichier
+
+Choisis le fichier du véhicule dans *Fichier à modifier* puis **Trouver le Damos de ce fichier** : l'outil classe les
+Damos de la bibliothèque selon la part de leurs repères (une soixantaine de débuts de cartes et d'axes, gardés à
+l'import) qu'il retrouve dans le fichier — 100 % : même logiciel ; 50 à 96 % : même calculateur, autre version ; rien
+en dessous de 10 %. *Utiliser* sélectionne le Damos et lance la recherche des cartes sans renvoyer le fichier.
+
+### Comparer deux fichiers
+
+Une fois le fichier à modifier analysé, **Comparer avec un autre fichier** (son fichier modifié, par exemple) liste les
+cartes du Damos dont les valeurs diffèrent, avec le nombre de cellules et l'écart ; la fiche d'une carte gagne les vues
+*Autre fichier* et *Écart avec l'autre fichier*. Si l'autre fichier est une version retouchée du premier (même taille,
+calibration presque partout identique), les cartes y sont lues aux mêmes adresses, et l'outil dit aussi combien
+d'octets diffèrent **hors des cartes retrouvées** (checksums, zones que le Damos ne décrit pas) avec leurs adresses.
+Sinon les cartes sont cherchées dans chacun des deux fichiers. Les cartes non retrouvées ne sont pas comparées, et
+c'est dit.
+
 ### Éditeur
 
 Une fois le fichier à modifier déposé, la fiche d'une carte **retrouvée** devient modifiable :
