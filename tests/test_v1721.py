@@ -172,7 +172,7 @@ class InterfaceTests(unittest.TestCase):
             self.assertIn(attendu, page)
         with open(os.path.join(ROOT, "static", "app.js"), encoding="utf-8") as fh:
             js = fh.read()
-        for attendu in ("function dmAdresses(", "function dmEcritures(", "t.startsWith(adr.debut)", "function dmApproches(", 'id="dm_tout"', "l[DM_C.dossiers].includes(+dossier)"):
+        for attendu in ("function dmAdresses(", "function dmEcritures(", "t.startsWith(adr.debut)", "function dmDesigne(", "function dmApproches(", 'id="dm_tout"', "l[DM_C.dossiers].includes(+dossier)"):
             self.assertIn(attendu, js)
 
 

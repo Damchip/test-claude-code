@@ -4661,15 +4661,15 @@ function dmAdresses(mot) {
   return { debut: chiffres, positions: [...positions] };
 }
 
-/* Les écritures possibles des adresses d'une ligne : position dans le binaire et adresse WinOLS, Damos et fichier. */
-function dmEcritures(l) {
-  const out = [];
-  for (const v of [l[DM_C.adrDamos], l[DM_C.adr]]) {
-    if (v == null) continue;
-    out.push(v.toString(16));
-    if (DM.base) out.push((v + DM.base).toString(16));
-  }
-  return out;
+/* Les écritures possibles d'une adresse : position dans le binaire et adresse WinOLS. */
+function dmEcritures(v) {
+  if (v == null) return [];
+  return DM.base ? [v.toString(16), (v + DM.base).toString(16)] : [v.toString(16)];
+}
+
+/* L'adresse tapée désigne-t-elle l'élément de n octets placé en v ? (son début, ou une adresse entière qui tombe dedans) */
+function dmDesigne(adr, v, n) {
+  return v != null && (adr.positions.some(p => p >= v && p < v + n) || dmEcritures(v).some(t => t.startsWith(adr.debut)));
 }
 const dmDims = l => l[DM_C.type] === "carte" ? `carte ${l[DM_C.cols]}×${l[DM_C.rows]}` : l[DM_C.type] === "courbe" ? `courbe ${l[DM_C.cols]}` : "valeur";
 
@@ -4766,16 +4766,15 @@ function dmBilan() {
 function dmFiltrer() {
   const mots = dmNorm($("#dm_q").value).split(/\s+/).filter(Boolean).map(m => ({ m, adr: dmAdresses(m), approches: dmApproches(m) }));
   const type = $("#dm_type").value, statut = $("#dm_statut").value, dossier = $("#dm_dossier").value;
-  const exacts = [], parAdresse = [], approchants = [];
+  const exacts = [], parAdresse = [], parAdresseFichier = [], approchants = [];
   let masques = 0;
   for (let k = 0; k < DM.lignes.length; k++) {
     const l = DM.lignes[k], texte = DM.recherche[k];
-    let approche = false, adresse = false, garde = true;
+    let approche = false, adresse = 0, garde = true;
     for (const { m, adr, approches } of mots) {
       if (texte.includes(m)) continue;
-      const a = l[DM_C.adrDamos], f = l[DM_C.adr], n = l[DM_C.octets];
-      if (adr && (adr.positions.some(v => (v >= a && v < a + n) || (f != null && v >= f && v < f + n))
-        || dmEcritures(l).some(t => t.startsWith(adr.debut)))) { adresse = true; continue; }
+      if (adr && dmDesigne(adr, l[DM_C.adrDamos], l[DM_C.octets])) { adresse = adresse || 1; continue; }
+      if (adr && dmDesigne(adr, l[DM_C.adr], l[DM_C.octets])) { adresse = 2; continue; }
       if (approches.some(t => texte.includes(t))) { approche = true; continue; }
       garde = false; break;
     }
@@ -4783,11 +4782,12 @@ function dmFiltrer() {
     if ((type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type)
       || (statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
       || (dossier && !l[DM_C.dossiers].includes(+dossier))) { masques++; continue; }
-    (approche ? approchants : adresse ? parAdresse : exacts).push(l);
+    (approche ? approchants : adresse === 2 ? parAdresseFichier : adresse ? parAdresse : exacts).push(l);
   }
   parAdresse.sort((x, y) => x[DM_C.adrDamos] - y[DM_C.adrDamos]);                // dans l'ordre des adresses, comme dans WinOLS
-  const total = exacts.length + parAdresse.length + approchants.length;
-  const out = exacts.concat(parAdresse, approchants).slice(0, DM_MAX_LIGNES);    // par le texte, puis par l'adresse, puis à peu près
+  parAdresseFichier.sort((x, y) => x[DM_C.adr] - y[DM_C.adr]);                   // puis celles que l'adresse désigne dans le fichier
+  const total = exacts.length + parAdresse.length + parAdresseFichier.length + approchants.length;
+  const out = exacts.concat(parAdresse, parAdresseFichier, approchants).slice(0, DM_MAX_LIGNES);   // texte, adresse, à peu près
   const approx = new Set(approchants.map(l => l[DM_C.i]));
   let compte = total ? `${total} résultat${total > 1 ? "s" : ""}` + (approchants.length ? `, dont ${approchants.length} par orthographe approchante (≈)` : "")
     + (total > out.length ? ` — les ${out.length} premiers sont affichés, précise la recherche` : "") : "Aucune carte ne correspond.";

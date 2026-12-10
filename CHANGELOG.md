@@ -8,7 +8,7 @@ et dans la fenêtre noire au démarrage.
 - `736`, `73` ou `f36` listent déjà les cartes dont l'adresse commence ainsi (la 1.72.2 attendait 4 chiffres : `736`
   répondait « Aucune carte ne correspond »). Seules des lettres sans chiffre (`add`, `fac`) restent un mot jusqu'à 4.
 - Les résultats trouvés par le texte passent avant ceux trouvés par l'adresse ; ces derniers sont rangés dans l'ordre
-  des adresses.
+  des adresses, celles du Damos d'abord, puis celles du fichier à modifier.
 
 ## v1.72.2
 **Onglet Damos : recherche par début d'adresse**
