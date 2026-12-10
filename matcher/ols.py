@@ -138,7 +138,7 @@ def _carte(d, o):
     carte = {"nom": nom, "desc": desc, "type": TYPES[genre], "cols": cols, "rows": rows, "taille": taille,
              "signe": bool(signe), "unite": unite, "facteur": facteur, "decalage": decalage,
              "decimales": max(0, decimales), "adresse": adr[0], "dossier": dossier,
-             "dans_binaire": adr[6] == 0}
+             "dans_binaire": adr[6] == 0, "base": (adr[9] - adr[7]) & 0xFFFFFFFF}
     if carte["type"] in ("courbe", "carte"):
         carte["x"] = x
     if carte["type"] == "carte":
@@ -237,7 +237,9 @@ def _vote_boutisme(binaire, axes):
 
 
 def lire(d):
-    """Lit un projet .ols. Renvoie {infos, cartes, dossiers, binaire, gros_boutiste, hors_binaire, axes_lus}.
+    """Lit un projet .ols. Renvoie {infos, cartes, dossiers, binaire, gros_boutiste, hors_binaire, base, axes_lus}.
+
+    base : ce que WinOLS ajoute aux positions dans le binaire pour afficher ses adresses (0x800000 → « F362F0 »), ou 0.
 
     cartes : seulement celles qui pointent dans le binaire (les variables de mesure sont comptées dans hors_binaire)."""
     if not d.startswith(SIGNATURE):
@@ -258,6 +260,12 @@ def lire(d):
             taille_binaire = max(taille_binaire, carte["cols"] * carte["rows"] * carte["taille"])
         else:
             toutes.append(carte)
+    bases = {}
+    for c in toutes:
+        base = c.pop("base")
+        if c["dans_binaire"]:
+            bases[base] = bases.get(base, 0) + 1
+    base = max(bases, key=bases.get) if bases else 0
     cartes = [c for c in toutes if c.pop("dans_binaire")]
     fin = max((c["adresse"] + c["cols"] * c["rows"] * c["taille"] for c in cartes), default=0)
     taille_binaire = taille_binaire or fin
@@ -295,4 +303,5 @@ def lire(d):
                 a["signe"] = bool(v and s and not _croissant(v) and _croissant(s))
     return {"infos": infos, "cartes": cartes, "dossiers": _dossiers(d, o), "binaire": binaire,
             "gros_boutiste": gros_boutiste, "hors_binaire": len(toutes) - len(cartes),
+            "base": base if 0 < base <= 0xFFFFFFFF else 0,
             "axes_lus": (score, len(axes))}

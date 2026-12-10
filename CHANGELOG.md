@@ -3,6 +3,22 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.72.1
+**Onglet Damos : la recherche trouve aussi les valeurs seules, les adresses de WinOLS et les mots mal orthographiés**
+- **La liste montre tout de base** (cartes, courbes et valeurs seules). Avant, le filtre « Cartes et courbes » était
+  actif d'office : une valeur seule comme `AFSTECHIO` (Stoichiometric A/F Ratio) restait cachée, sans que rien ne le dise.
+- Quand un filtre (type, résultat, dossier) cache des résultats, la page indique combien et propose **Tout afficher**.
+- **Recherche par adresse** : celle affichée par WinOLS (`F362F0`), la position dans le fichier (`0x7362F0`) ou
+  l'adresse dans le fichier à modifier ; une adresse au milieu d'une carte la trouve aussi.
+- **Adresses comme dans WinOLS** : l'adresse de base du projet est lue à l'import (ex. `+0x800000`) ; une case affiche
+  la liste ainsi, la fiche d'une carte donne les deux formes, et l'export CSV gagne deux colonnes. Un Damos importé avec
+  la 1.72.0 doit être **réimporté** pour en profiter (la recherche par adresse, elle, marche déjà).
+- **Orthographe approchante** : un mot à une faute près est retrouvé (deux pour un mot long) et marqué **≈** — le Damos
+  de la Giulia écrit par exemple « Stoichometric ». La recherche ignore aussi les accents.
+- **Une carte rangée dans plusieurs dossiers** du projet n'apparaît plus qu'une fois (ses dossiers sont listés sur sa
+  fiche) ; les compteurs ne la comptent plus en double.
+- Dossiers sans description : le nom seul est affiché (« EPMI » au lieu de « EPMI: "<void>" »).
+
 ## v1.72.0
 **Nouvel onglet Damos : retrouver les cartes d'un projet WinOLS dans le fichier à modifier**
 - **Import d'un projet .ols** (administrateur) : cartes, courbes et valeurs seules avec nom, description, dossier, unité,

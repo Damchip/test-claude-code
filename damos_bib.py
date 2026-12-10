@@ -25,7 +25,7 @@ ID = re.compile(r"[0-9a-f]{16}")
 SHA = re.compile(r"[0-9a-f]{64}")
 CIBLE_MAX_AGE = 48 * 3600
 CIBLE_MAX = 64 * 1024 * 1024
-VERSION_RESULTAT = 1           # à changer quand la recherche change : les résultats gardés sont recalculés
+VERSION_RESULTAT = 2           # à changer quand la recherche change : les résultats gardés sont recalculés
 
 _projets = OrderedDict()       # id -> projet (un binaire de 8 Mo chacun : deux en mémoire au plus)
 _cibles = OrderedDict()        # sha -> octets
@@ -69,6 +69,29 @@ def titre(infos, fichier=""):
     return " — ".join(x for x in (vehicule, ecu, infos.get("logiciel")) if x) or os.path.splitext(fichier)[0] or "Damos"
 
 
+def _fusionner(cartes):
+    """Un projet range souvent la même carte dans plusieurs dossiers : on n'en garde qu'une, avec tous ses dossiers.
+
+    Chaque carte reçoit « dossiers » (liste) ; « dossier » reste le premier."""
+    vues, out = {}, []
+    for c in cartes:
+        cle = json.dumps({k: v for k, v in c.items() if k not in ("dossier", "dossiers")}, sort_keys=True)
+        dossiers = c.get("dossiers") or [c["dossier"]]
+        if cle in vues:
+            vues[cle]["dossiers"] += [d for d in dossiers if d not in vues[cle]["dossiers"]]
+        else:
+            vues[cle] = dict(c, dossiers=list(dossiers))
+            out.append(vues[cle])
+    return out
+
+
+def _par_type(cartes):
+    n = {"carte": 0, "courbe": 0, "valeur": 0}
+    for c in cartes:
+        n[c["type"]] += 1
+    return n
+
+
 def importer(data_dir, fichier, contenu):
     """Lit un projet .ols et le range dans la bibliothèque. Renvoie sa fiche. Lève ErreurDamos (message lisible)."""
     try:
@@ -76,15 +99,14 @@ def importer(data_dir, fichier, contenu):
     except ols.ErreurOls as e:
         raise ErreurDamos(str(e))
     ident = hashlib.sha256(contenu).hexdigest()[:16]
-    par_type = {"carte": 0, "courbe": 0, "valeur": 0}
-    for c in projet["cartes"]:
-        par_type[c["type"]] += 1
+    projet["cartes"] = _fusionner(projet["cartes"])
     meta = {"id": ident, "fichier": os.path.basename(fichier or "")[:200], "titre": titre(projet["infos"], fichier or ""),
-            "infos": projet["infos"], "cartes": par_type, "hors_binaire": projet["hors_binaire"],
+            "infos": projet["infos"], "cartes": _par_type(projet["cartes"]), "hors_binaire": projet["hors_binaire"],
+            "base": projet.get("base", 0),
             "taille_binaire": len(projet["binaire"]), "sha_binaire": hashlib.sha256(projet["binaire"]).hexdigest(),
             "gros_boutiste": projet["gros_boutiste"], "importe_le": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}"}
     corps = {"cartes": projet["cartes"], "dossiers": {str(k): v for k, v in projet["dossiers"].items()},
-             "gros_boutiste": projet["gros_boutiste"], "infos": projet["infos"]}
+             "gros_boutiste": projet["gros_boutiste"], "infos": projet["infos"], "base": projet.get("base", 0)}
     _ecrire(_chemin(data_dir, ident, ".bin.gz"), gzip.compress(projet["binaire"], 6))
     _ecrire(_chemin(data_dir, ident, ".json.gz"), gzip.compress(json.dumps(corps, ensure_ascii=False).encode("utf-8"), 6))
     _ecrire(_chemin(data_dir, ident, ".meta.json"), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
@@ -126,6 +148,16 @@ def charger(data_dir, ident):
     except (OSError, ValueError, EOFError):
         raise ErreurDamos("Damos introuvable.")
     projet["dossiers"] = {int(k): v for k, v in projet.get("dossiers", {}).items()}
+    projet.setdefault("base", 0)                     # Damos importé avant la 1.72.1 : adresse de base inconnue
+    avant = len(projet["cartes"])
+    projet["cartes"] = _fusionner(projet["cartes"])
+    if len(projet["cartes"]) != avant:               # importé avant la 1.72.1 : les doublons comptaient dans la fiche
+        try:
+            meta = fiche(data_dir, ident)
+            meta["cartes"] = _par_type(projet["cartes"])
+            _ecrire(_chemin(data_dir, ident, ".meta.json"), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
+        except (ErreurDamos, OSError):
+            pass
     return _garder(_projets, ident, projet)
 
 
@@ -207,14 +239,15 @@ def analyser(data_dir, ident, sha):
 
 # --- ce que l'interface affiche --------------------------------------------------------------------
 
-COLONNES = ("i", "nom", "desc", "type", "cols", "rows", "unite", "dossier", "adresse_damos", "adresse", "statut",
-            "confiance", "modifiee", "axes")
+COLONNES = ("i", "nom", "desc", "type", "cols", "rows", "unite", "dossiers", "adresse_damos", "adresse", "statut",
+            "confiance", "modifiee", "axes", "octets")
 
 
 def lignes(projet, resultats=None):
     """Une ligne par carte, dans l'ordre de COLONNES. Sans résultats : le Damos seul (pas de fichier à modifier).
 
-    axes : « ok », « partiel » (un axe au moins non retrouvé) ou « » (pas d'axe dans le binaire)."""
+    axes : « ok », « partiel » (un axe au moins non retrouvé) ou « » (pas d'axe dans le binaire).
+    octets : place occupée dans le binaire (pour retrouver la carte qui contient une adresse)."""
     out = []
     for i, c in enumerate(projet["cartes"]):
         r = resultats[i] if resultats else None
@@ -223,19 +256,24 @@ def lignes(projet, resultats=None):
             etats = [r[k]["statut"] for k in ("x", "y") if k in r]
             if etats:
                 axes = "partiel" if damos.INTROUVABLE in etats else "ok"
-        out.append([i, c["nom"], c["desc"], c["type"], c["cols"], c["rows"], c["unite"], c["dossier"], c["adresse"],
+        out.append([i, c["nom"], c["desc"], c["type"], c["cols"], c["rows"], c["unite"], c["dossiers"], c["adresse"],
                     r["adresse"] if r else None, r["statut"] if r else "", r["confiance"] if r else 0,
-                    bool(r and r["modifiee"]), axes])
+                    bool(r and r["modifiee"]), axes, c["cols"] * c["rows"] * c["taille"]])
     return out
+
+
+def _nom_dossier(projet, d):
+    """« SBKP: "System Breakpoint Tables" » tel quel ; « EPMI: "<void>" » (dossier sans description) → « EPMI »."""
+    return projet.get("dossiers", {}).get(d, "").replace(': "<void>"', "")
 
 
 def dossiers_utilises(projet):
     """Dossiers du projet qui contiennent au moins une carte : [(identifiant, nom, nombre)], par nom."""
     n = {}
     for c in projet["cartes"]:
-        n[c["dossier"]] = n.get(c["dossier"], 0) + 1
-    noms = projet.get("dossiers", {})
-    return sorted(((k, noms.get(k, f"dossier {k}"), v) for k, v in n.items()), key=lambda x: x[1].lower())
+        for d in c["dossiers"]:
+            n[d] = n.get(d, 0) + 1
+    return sorted(((k, _nom_dossier(projet, k) or f"dossier {k}", v) for k, v in n.items()), key=lambda x: x[1].lower())
 
 
 def detail(projet, i, cible=None, resultats=None):
@@ -259,7 +297,8 @@ def detail(projet, i, cible=None, resultats=None):
     return {"i": i, "nom": c["nom"], "desc": c["desc"], "type": c["type"], "cols": c["cols"], "rows": c["rows"],
             "taille": c["taille"], "signe": c["signe"], "unite": c["unite"], "facteur": c["facteur"],
             "decalage": c["decalage"], "decimales": c["decimales"], "adresse_damos": c["adresse"],
-            "dossier": projet.get("dossiers", {}).get(c["dossier"], ""),
+            "dossier": " · ".join(x for x in (_nom_dossier(projet, d) for d in c["dossiers"]) if x),
+            "base": projet.get("base", 0),
             "adresse": r["adresse"] if r else None, "statut": r["statut"] if r else "",
             "confiance": r["confiance"] if r else 0, "modifiee": bool(r and r["modifiee"]),
             "axes": axes, "valeurs": v, "gros_boutiste": projet["gros_boutiste"]}
@@ -279,6 +318,9 @@ def export_csv(projet, resultats=None, sep=";"):
     tete = ["nom", "description", "type", "colonnes", "lignes", "octets par cellule", "signé", "unité", "facteur",
             "décalage", "adresse Damos", "adresse fichier", "statut", "confiance", "valeurs différentes",
             "axe X Damos", "axe X fichier", "axe Y Damos", "axe Y fichier"]
+    base = projet.get("base", 0)
+    if base:                                     # les mêmes adresses telles que WinOLS les affiche
+        tete += ["adresse Damos (WinOLS)", "adresse fichier (WinOLS)"]
     out = [sep.join(tete)]
     for i, c in enumerate(projet["cartes"]):
         r = resultats[i] if resultats else {}
@@ -289,5 +331,7 @@ def export_csv(projet, resultats=None, sep=";"):
         for k in ("x", "y"):
             a = c.get(k) or {}
             ligne += [hexa(a.get("adresse")), hexa((r.get(k) or {}).get("adresse"))]
+        if base:
+            ligne += [f"{c['adresse'] + base:X}", "" if r.get("adresse") is None else f"{r['adresse'] + base:X}"]
         out.append(sep.join(propre(x) for x in ligne))
     return "﻿" + "\r\n".join(out) + "\r\n"

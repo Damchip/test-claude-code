@@ -375,7 +375,11 @@ son nom, sa description, ses axes, son unité et son facteur.
    binaire d'origine — et rangé dans `data/damos/`. Le fichier .ols lui-même n'est pas gardé. Les variables de mesure
    (hors du binaire) sont ignorées.
 2. **Parcourir le Damos seul**, ou déposer le **fichier à modifier** puis *Rechercher les cartes*.
-3. **Chercher** par nom ou description (plusieurs mots), filtrer par type, par résultat, par dossier du projet.
+3. **Chercher** par nom ou description (plusieurs mots) ou par **adresse** — celle que WinOLS affiche (`F362F0`), la
+   position dans le fichier (`0x7362F0`) ou l'adresse dans ton fichier ; une adresse au milieu d'une carte la trouve
+   aussi. La recherche porte sur **tout** (cartes, courbes, valeurs seules) et tolère une faute de frappe : les
+   résultats trouvés ainsi sont marqués **≈**. Filtres par type, résultat et dossier ; si un filtre cache des
+   résultats, la page le dit et propose *Tout afficher*.
 4. Cliquer une carte : adresses dans le Damos et **dans ton fichier**, axes, valeurs réelles. Trois vues : valeurs du
    fichier, valeurs du Damos, écart. *Copier le tableau* le colle dans un tableur ; *Exporter la liste (CSV)* donne
    toutes les cartes avec leurs adresses.
@@ -395,6 +399,10 @@ fait foi). Deux éléments ne peuvent pas tomber au même endroit, une table pr�
 jamais de repère, et un axe retrouvé doit rester croissant. Mieux vaut « introuvable » qu'une adresse fausse.
 
 À savoir :
+- **Adresses** : l'outil donne la position dans le fichier (`0x7362F0`). WinOLS y ajoute l'adresse de base de la
+  mémoire (`F362F0` pour une base `0x800000`) : la case *Adresses comme dans WinOLS* affiche la liste ainsi, et la
+  fiche d'une carte donne toujours les deux. Un Damos importé avant la 1.72.1 doit être réimporté pour cela.
+- Une carte rangée dans plusieurs dossiers du projet n'apparaît qu'une fois (ses dossiers sont listés sur sa fiche).
 - Le format .ols n'est pas documenté. La lecture a été établie sur des projets **OLS 5.0** ; un projet d'une autre
   version qui ne suit pas la même structure est refusé avec un message, jamais lu de travers.
 - L'onglet **situe** les cartes, il ne modifie pas le fichier.

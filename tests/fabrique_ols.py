@@ -33,7 +33,7 @@ def _axe(axe):
             + _texte(axe.get("nom", "")) + bytes(8))
 
 
-def enregistrement(c, taille_binaire):
+def enregistrement(c, taille_binaire, base=None):
     """Un enregistrement de carte. c : {nom, desc, type, cols, rows, taille, signe, unite, facteur, decalage,
     decimales, adresse, dossier, x, y, hors_binaire}."""
     cols, rows, taille = c.get("cols", 1), c.get("rows", 1), c.get("taille", 1)
@@ -49,12 +49,14 @@ def enregistrement(c, taille_binaire):
             + _texte("Conversion method") + _texte(c.get("unite", ""))
             + struct.pack("<2d", c.get("facteur", 1.0), c.get("decalage", 0.0))
             + (struct.pack("<10i", adresse, fin, 1 << 24, 0, 0, adresse, 1, 1 << 24, 1 << 19, 1 << 30) if hors else
-               struct.pack("<10i", adresse, fin, taille_binaire, 0, 0, adresse, 0, 0, taille_binaire, taille_binaire))
+               struct.pack("<9iI", adresse, fin, taille_binaire, 0, 0, adresse, 0, 0, taille_binaire,
+                           taille_binaire if base is None else base))
             + _axe(c.get("x")) + _axe(c.get("y")) + bytes(141))
 
 
-def projet(cartes, binaire, infos=None, dossiers=None, versions=1, version_format=479):
-    """Le fichier .ols complet. versions > 1 : plusieurs binaires empilés à la fin (le bon est le dernier)."""
+def projet(cartes, binaire, infos=None, dossiers=None, versions=1, version_format=479, base=None):
+    """Le fichier .ols complet. versions > 1 : plusieurs binaires empilés à la fin (le bon est le dernier).
+    base : adresse de base que WinOLS ajoute à l'affichage (par défaut la taille du binaire, comme sur un vrai projet)."""
     infos = infos or {}
     champs = ("marque", "modele", "moteur", "annee", "carburant", "cylindree", "puissance", "boite", "memoire",
               "fabricant", "calculateur", "materiel", "", "logiciel")
@@ -62,7 +64,7 @@ def projet(cartes, binaire, infos=None, dossiers=None, versions=1, version_forma
     tete += b"".join(_texte(infos.get(c, "") if c else "") for c in champs)
     tete += bytes(8) + _texte("projet.ols") + _texte("OLS 5.0 (Windows)") + bytes(4) + _texte("0 (Original)") + bytes(64)
     hexdump = {"type": "hexdump", "desc": "Hexdump", "cols": 16, "rows": len(binaire) // 16, "taille": 1, "dossier": 1}
-    corps = b"".join(enregistrement(c, len(binaire)) for c in [hexdump] + list(cartes))
+    corps = b"".join(enregistrement(c, len(binaire), base) for c in [hexdump] + list(cartes))
     liste = bytes.fromhex("8863984f010000")
     for ident, nom in ({1: "Hexdump", 0: "My maps"} | (dossiers or {})).items():
         liste += struct.pack("<2i", ident, 0) + _texte(nom) + bytes(35) + b"\xff\xff\xff\xff" + bytes(4)

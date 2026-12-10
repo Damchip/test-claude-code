@@ -4598,11 +4598,60 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false };
-const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossier: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13 };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [] };
+const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
 const dmHex = v => v == null ? "—" : "0x" + v.toString(16).toUpperCase();
+// Dans la liste : position dans le fichier (0x7362F0) ou, si la case est cochée, l'adresse telle que WinOLS l'affiche (F362F0)
+const dmAdr = v => v == null ? "—" : DM.winols && DM.base ? (v + DM.base).toString(16).toUpperCase() : dmHex(v);
+const dmWinols = v => v == null || !DM.base ? "" : ` <span class="muted small" title="Adresse affichée par WinOLS">(WinOLS ${(v + DM.base).toString(16).toUpperCase()})</span>`;
+const dmNorm = t => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+/* Distance d'édition, abandonnée dès qu'elle dépasse maxi. */
+function dmDistance(a, b, maxi) {
+  if (Math.abs(a.length - b.length) > maxi) return maxi + 1;
+  let avant = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const ligne = [i];
+    let mini = i;
+    for (let j = 1; j <= b.length; j++) {
+      ligne[j] = Math.min(avant[j] + 1, ligne[j - 1] + 1, avant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (ligne[j] < mini) mini = ligne[j];
+    }
+    if (mini > maxi) return maxi + 1;
+    avant = ligne;
+  }
+  return avant[b.length];
+}
+
+/* Mots du Damos qui ressemblent au mot tapé à une faute près (deux pour un mot long) : « stoichiometric » trouve
+   « Stoichometric ». Le mot tapé peut être incomplet : on le compare au début des mots du Damos. */
+function dmApproches(mot) {
+  if (mot.length < 6 || !/^[a-z]+$/.test(mot)) return [];
+  if (DM.approches.has(mot)) return DM.approches.get(mot);
+  const maxi = mot.length >= 10 ? 2 : 1, out = [];
+  for (const t of DM.vocabulaire) {
+    if (t.length < mot.length - maxi || t.includes(mot)) continue;
+    let ok = false;
+    for (let n = mot.length - maxi; n <= mot.length + maxi && !ok; n++)
+      if (n <= t.length && t[0] === mot[0] && dmDistance(mot, t.slice(0, n), maxi) <= maxi) ok = true;
+    if (ok) out.push(t);
+    if (out.length >= 40) break;
+  }
+  DM.approches.set(mot, out);
+  return out;
+}
+
+/* Un mot tapé qui est une adresse (F362F0, 0x7362F0, 730222h) : les positions qu'il peut désigner dans le binaire. */
+function dmAdresses(mot) {
+  const m = /^(0x)?([0-9a-f]+)h?$/.exec(mot);
+  if (!m || (!m[1] && m[2].length < 5) || m[2].length > 8) return null;
+  const v = parseInt(m[2], 16), out = new Set([v]);
+  if (DM.base && v >= DM.base) out.add(v - DM.base);
+  if (DM.taille && v >= DM.taille && !(DM.taille & (DM.taille - 1))) out.add(v % DM.taille);   // base inconnue : modulo la taille
+  return [...out];
+}
 const dmDims = l => l[DM_C.type] === "carte" ? `carte ${l[DM_C.cols]}×${l[DM_C.rows]}` : l[DM_C.type] === "courbe" ? `courbe ${l[DM_C.cols]}` : "valeur";
 
 async function dmJSON(url, options) {
@@ -4637,11 +4686,7 @@ async function dmChoisir() {
   const m = DM.liste.find(x => x.id === DM.id);
   $("#dm_suppr").disabled = !m; $("#dm_analyser").disabled = !m;
   if (!m) { DM.lignes = []; $("#dm_meta").textContent = ""; $("#dm_filtres").classList.add("hidden"); $("#dm_liste").innerHTML = ""; $("#dm_count").textContent = ""; return; }
-  const i = m.infos || {};
-  $("#dm_meta").textContent = [`${m.cartes.carte} cartes, ${m.cartes.courbe} courbes, ${m.cartes.valeur} valeurs seules`,
-    `binaire de ${(m.taille_binaire / 1048576).toFixed(m.taille_binaire % 1048576 ? 2 : 0)} Mo (${m.gros_boutiste ? "gros" : "petit"}-boutiste)`,
-    i.materiel ? "matériel " + i.materiel : "", i.annee || "", i.puissance || "",
-    m.hors_binaire ? `${m.hors_binaire} variables de mesure ignorées` : "", "importé le " + m.importe_le.slice(0, 10)].filter(Boolean).join(" · ");
+  dmMeta(m, m.cartes);
   $("#dm_liste").innerHTML = '<div class="muted small">Lecture du Damos…</div>';
   try {
     const d = await dmJSON(`/damos/${DM.id}/cartes`);
@@ -4649,9 +4694,28 @@ async function dmChoisir() {
   } catch (e) { $("#dm_liste").innerHTML = ""; $("#dm_out").textContent = e.message; }
 }
 
+function dmMeta(m, n) {
+  const i = m.infos || {};
+  $("#dm_meta").textContent = [`${n.carte} cartes, ${n.courbe} courbes, ${n.valeur} valeurs seules`,
+    `binaire de ${(m.taille_binaire / 1048576).toFixed(m.taille_binaire % 1048576 ? 2 : 0)} Mo (${m.gros_boutiste ? "gros" : "petit"}-boutiste)`,
+    i.materiel ? "matériel " + i.materiel : "", i.annee || "", i.puissance || "",
+    m.hors_binaire ? `${m.hors_binaire} variables de mesure ignorées` : "", "importé le " + m.importe_le.slice(0, 10),
+    m.base === undefined ? "importé avant la 1.72.1 : réimporte le projet pour voir les adresses comme dans WinOLS" : ""].filter(Boolean).join(" · ");
+}
+
 function dmAfficher(d) {
   DM.lignes = d.lignes;
-  DM.recherche = d.lignes.map(l => (l[DM_C.nom] + " " + l[DM_C.desc]).toLowerCase());
+  DM.base = d.base || 0; DM.taille = d.taille_binaire || 0;
+  DM.recherche = d.lignes.map(l => dmNorm(l[DM_C.nom] + " " + l[DM_C.desc]));
+  const mots = new Set();
+  for (const t of DM.recherche) for (const x of t.split(/[^a-z]+/)) if (x.length >= 5) mots.add(x);
+  DM.vocabulaire = [...mots]; DM.approches = new Map();
+  const n = { carte: 0, courbe: 0, valeur: 0 };
+  for (const l of d.lignes) n[l[DM_C.type]]++;
+  const m = DM.liste.find(x => x.id === DM.id);
+  if (m) dmMeta(m, n);
+  $("#dm_winols_wrap").classList.toggle("hidden", !DM.base);
+  $("#dm_winols_base").textContent = DM.base ? "+0x" + DM.base.toString(16).toUpperCase() : "";
   const dossier = $("#dm_dossier").value;
   $("#dm_dossier").innerHTML = '<option value="">Tous</option>' + d.dossiers.map(x => `<option value="${x[0]}">${esc(x[1])} (${x[2]})</option>`).join("");
   $("#dm_dossier").value = d.dossiers.some(x => String(x[0]) === dossier) ? dossier : "";
@@ -4681,27 +4745,40 @@ function dmBilan() {
 }
 
 function dmFiltrer() {
-  const mots = $("#dm_q").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const mots = dmNorm($("#dm_q").value).split(/\s+/).filter(Boolean).map(m => ({ m, adr: dmAdresses(m), approches: dmApproches(m) }));
   const type = $("#dm_type").value, statut = $("#dm_statut").value, dossier = $("#dm_dossier").value;
-  const out = [];
-  let total = 0;
+  const exacts = [], approchants = [];
+  let masques = 0;
   for (let k = 0; k < DM.lignes.length; k++) {
-    const l = DM.lignes[k];
-    if (type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type) continue;
-    if (statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut) continue;
-    if (dossier && String(l[DM_C.dossier]) !== dossier) continue;
-    if (mots.length && !mots.every(m => DM.recherche[k].includes(m))) continue;
-    total++;
-    if (out.length < DM_MAX_LIGNES) out.push(l);
+    const l = DM.lignes[k], texte = DM.recherche[k];
+    let approche = false, garde = true;
+    for (const { m, adr, approches } of mots) {
+      if (texte.includes(m)) continue;
+      const a = l[DM_C.adrDamos], f = l[DM_C.adr], n = l[DM_C.octets];
+      if (adr && adr.some(v => (v >= a && v < a + n) || (f != null && v >= f && v < f + n))) continue;
+      if (approches.some(t => texte.includes(t))) { approche = true; continue; }
+      garde = false; break;
+    }
+    if (!garde) continue;
+    if ((type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type)
+      || (statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
+      || (dossier && !l[DM_C.dossiers].includes(+dossier))) { masques++; continue; }
+    (approche ? approchants : exacts).push(l);
   }
-  $("#dm_count").textContent = total ? `${total} résultat${total > 1 ? "s" : ""}` + (total > out.length ? ` — les ${out.length} premiers sont affichés, précise la recherche` : "") : "Aucune carte ne correspond.";
+  const total = exacts.length + approchants.length;
+  const out = exacts.concat(approchants).slice(0, DM_MAX_LIGNES);
+  const approx = new Set(approchants.map(l => l[DM_C.i]));
+  let compte = total ? `${total} résultat${total > 1 ? "s" : ""}` + (approchants.length ? `, dont ${approchants.length} par orthographe approchante (≈)` : "")
+    + (total > out.length ? ` — les ${out.length} premiers sont affichés, précise la recherche` : "") : "Aucune carte ne correspond.";
+  if (masques && (mots.length || !total)) compte += ` · ${masques} autre${masques > 1 ? "s" : ""} masquée${masques > 1 ? "s" : ""} par les filtres (type, résultat, dossier) <button type="button" class="ghost sm" id="dm_tout">Tout afficher</button>`;
+  $("#dm_count").innerHTML = compte;
   const avecCible = !!DM.cible;
   $("#dm_liste").innerHTML = out.length ? `<table class="dm-table"><thead><tr><th>Nom</th><th>Description</th><th>Forme</th><th>Unité</th>
       <th>Adresse Damos</th>${avecCible ? "<th>Adresse fichier</th><th>Résultat</th>" : ""}</tr></thead><tbody>` + out.map(l => {
     const st = DM_STATUTS[l[DM_C.statut]];
-    return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}</td><td>${esc(l[DM_C.desc])}</td>
-      <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmHex(l[DM_C.adrDamos])}</td>`
-      + (avecCible ? `<td class="dm-adr">${dmHex(l[DM_C.adr])}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}</td>` : "") + "</tr>";
+    return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td><td>${esc(l[DM_C.desc])}</td>
+      <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmAdr(l[DM_C.adrDamos])}</td>`
+      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr])}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}</td>` : "") + "</tr>";
   }).join("") + "</tbody></table>" : "";
 }
 
@@ -4758,8 +4835,8 @@ function dmDetail() {
       `<tr><th>${c.type === "carte" ? (y ? dmNombre(y[r], ay ? ay.decimales : 0) : r + 1) : esc(c.unite || "valeur")}</th>${ligne.map((_, k) => cellule(r, k)).join("")}</tr>`).join("") + "</tbody></table>";
   }
   const differentes = v.z_cible ? v.z.reduce((s, ligne, r) => s + ligne.filter((n, k) => v.z_cible[r][k] !== n).length, 0) : 0;
-  const axe = (nom, a) => a ? `<div>Axe ${nom}${a.nom ? " (" + esc(a.nom) + ")" : ""} : ${a.fixe ? "valeurs fixes du projet" : `Damos ${dmHex(a.adresse_damos)}`
-    + (DM.cible ? ` → fichier <b>${dmHex(a.adresse)}</b>` + (a.statut && a.statut !== "identique" ? ` <span class="badge ${DM_STATUTS[a.statut][0]}">${DM_STATUTS[a.statut][1]}</span>` : "") : "")}${a.unite ? " · " + esc(a.unite) : ""}${a.facteur !== 1 ? " · facteur " + a.facteur : ""}</div>` : "";
+  const axe = (nom, a) => a ? `<div>Axe ${nom}${a.nom ? " (" + esc(a.nom) + ")" : ""} : ${a.fixe ? "valeurs fixes du projet" : `Damos ${dmHex(a.adresse_damos)}${dmWinols(a.adresse_damos)}`
+    + (DM.cible ? ` → fichier <b>${dmHex(a.adresse)}</b>${dmWinols(a.adresse)}` + (a.statut && a.statut !== "identique" ? ` <span class="badge ${DM_STATUTS[a.statut][0]}">${DM_STATUTS[a.statut][1]}</span>` : "") : "")}${a.unite ? " · " + esc(a.unite) : ""}${a.facteur !== 1 ? " · facteur " + a.facteur : ""}</div>` : "";
   const st = DM_STATUTS[c.statut];
   $("#dm_detail").innerHTML = `
     <h3 class="dm-titre">${esc(c.nom)}</h3>
@@ -4769,7 +4846,7 @@ function dmDetail() {
     <div class="dm-faits">
       <div>${c.type === "carte" ? `Carte ${c.cols} × ${c.rows}` : c.type === "courbe" ? `Courbe de ${c.cols} points` : "Valeur seule"} · cellules de ${c.taille * 8} bits ${c.signe ? "signées" : "non signées"}, ${c.gros_boutiste ? "gros" : "petit"}-boutiste
         · ${c.unite ? esc(c.unite) + " · " : ""}facteur ${c.facteur}${c.decalage ? " · décalage " + c.decalage : ""}</div>
-      <div>Données : Damos ${dmHex(c.adresse_damos)}${DM.cible ? ` → fichier <b class="dm-adresse">${dmHex(c.adresse)}</b>` : ""}
+      <div>Données : Damos ${dmHex(c.adresse_damos)}${dmWinols(c.adresse_damos)}${DM.cible ? ` → fichier <b class="dm-adresse">${dmHex(c.adresse)}</b>${dmWinols(c.adresse)}` : ""}
         ${c.adresse != null ? `<button type="button" class="ghost sm" id="dm_copie_adr" title="Copier l'adresse dans le fichier">Copier</button>` : ""}</div>
       ${axe("X", ax)}${axe("Y", ay)}
     </div>
@@ -4793,6 +4870,18 @@ if ($("#dm_sel")) {
   $("#dm_sel").onchange = dmChoisir;
   $("#dm_q").oninput = dmFiltrer;
   for (const id of ["dm_type", "dm_statut", "dm_dossier"]) $("#" + id).onchange = dmFiltrer;
+  try { DM.winols = localStorage.getItem("dm_winols") === "1"; } catch (e) { /* stockage indisponible */ }
+  $("#dm_winols").checked = DM.winols;
+  $("#dm_winols").onchange = e => {
+    DM.winols = e.target.checked;
+    try { localStorage.setItem("dm_winols", DM.winols ? "1" : "0"); } catch (err) { /* stockage indisponible */ }
+    dmFiltrer();
+  };
+  $("#dm_count").addEventListener("click", e => {
+    if (e.target.id !== "dm_tout") return;
+    for (const id of ["dm_type", "dm_statut", "dm_dossier"]) $("#" + id).value = "";
+    dmFiltrer();
+  });
   $("#dm_liste").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (tr) dmOuvrir(+tr.dataset.i); });
   $("#dm_enligne").onchange = async e => {
     try { await postJSON("/damos/reglage", { en_ligne: e.target.checked }); DM.charge = false; loadDamos(); }
