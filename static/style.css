@@ -586,6 +586,8 @@ table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
 .dm-appris-type{margin:8px 0;line-height:1.9}
 .dm-appris-type details{margin:2px 0 4px 12px}
 .dm-appris{white-space:nowrap}
+.dm-export{margin:-2px 0 8px;gap:10px;align-items:center;font-size:13px}
+.dm-export.hidden{display:none}
 .dm-valeurs td.dm-autre{outline:2px solid #5aa9ff;outline-offset:-2px}
 .dm-trouves{margin:4px 0 8px;font-size:13px;line-height:2}
 .dm-trouves:empty{display:none}

@@ -52,7 +52,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.77.0"
+APP_VERSION = "1.78.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3439,6 +3439,35 @@ def damos_export(ident):
     nom = re.sub(r"[^A-Za-z0-9._-]+", "_", titre).strip("_")[:80] or "damos"
     return Response(damos_bib.export_csv(projet, resultats), mimetype="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="cartes_{nom}.csv"'})
+
+
+@app.route("/damos/<ident>/export.a2l")
+def damos_export_a2l(ident):
+    """Le Damos en A2L — avec un fichier à modifier : recalé, aux adresses retrouvées dans ce fichier.
+
+    adresses=fichier (positions dans le fichier, par défaut pour un binaire) ou calculateur (base ajoutée, par défaut
+    pour un fichier HEX ou S-Record) ; deduites=1 pour inclure les positions déduites."""
+    sha = request.args.get("cible") or ""
+    try:
+        projet, cible, resultats = _damos_contexte(ident, sha)
+        titre = damos_bib.fiche(DATA_DIR, ident)["titre"]
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    if cible is not None:
+        base_calc = damos_bib.base_cible(DATA_DIR, projet, sha)
+        defaut = "calculateur" if "base" in damos_bib.info_cible(DATA_DIR, sha) else "fichier"
+    else:
+        base_calc = projet.get("base", 0)
+        defaut = "calculateur" if projet.get("source") == "a2l" else "fichier"
+    choix = request.args.get("adresses") if request.args.get("adresses") in ("fichier", "calculateur") else defaut
+    base = base_calc if choix == "calculateur" else 0
+    contenu, bilan = damos_bib.export_a2l(projet, resultats, base, titre, request.args.get("deduites") == "1",
+                                          len(cible) if cible is not None else len(projet["binaire"]))
+    nom = re.sub(r"[^A-Za-z0-9._-]+", "_", request.args.get("nom") or titre).strip("_.")[:80] or "damos"
+    nom = re.sub(r"\.(bin|ori|mod|hex|s19|s28|s37|mot|srec)$", "", nom, flags=re.I)
+    return Response(contenu, mimetype="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{nom}{"_recale" if cible is not None else ""}.a2l"',
+                             "X-Damos-Export": json.dumps(bilan | {"adresses": choix, "base": base}), "Cache-Control": "no-store"})
 
 
 @app.route("/maps/csv", methods=["POST"])

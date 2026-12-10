@@ -482,6 +482,24 @@ Seules les fiches des prestations du catalogue sont lues : **Stage 1, E85 / Flex
 qui en mêle une autre est laissée de côté, en entier. Une fiche dont le fichier a changé depuis est réapprise à la
 recherche suivante. *Oublier* retire ce qu'une fiche a appris, sans toucher à la base.
 
+### Exporter le Damos recalé (A2L)
+
+Sous les filtres, *Exporter le Damos recalé (A2L)* écrit une description A2L des cartes **aux adresses où elles ont
+été retrouvées dans ton fichier** : noms, descriptions, dimensions, type de donnée, facteur et décalage, unité, axes
+(rangés dans le fichier ou fixes), masques de bits, dossiers (en fonctions). Elle s'importe dans WinOLS ou un autre
+éditeur qui lit l'A2L, par-dessus ton fichier.
+
+- **Adresses** : *positions dans le fichier* (d'office pour un binaire ; à l'import, laisse le décalage à 0) ou
+  *adresses du calculateur* (base ajoutée ; d'office pour un fichier HEX ou S-Record).
+- Les cartes **introuvables** ne sont pas exportées. Les **positions déduites** non plus, sauf si tu coches la case :
+  leur description porte alors « [position à vérifier] ».
+- Un axe absent du Damos, ou non retrouvé dans le fichier, est écrit comme une suite d'indices (0, 1, 2…) plutôt
+  qu'avec des points faux.
+- Sans fichier à modifier, le même bouton exporte le Damos seul, à ses propres adresses (un projet .ols devient une
+  description A2L).
+
+Le fichier écrit est relu par le lecteur A2L de l'outil pour le vérifier : mêmes cartes, mêmes valeurs, mêmes axes.
+
 ### Éditeur
 
 Une fois le fichier à modifier déposé, la fiche d'une carte **retrouvée** devient modifiable :

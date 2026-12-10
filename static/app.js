@@ -4716,7 +4716,7 @@ async function dmChoisir() {
   $("#dm_seul").classList.add("hidden");
   const m = DM.liste.find(x => x.id === DM.id);
   $("#dm_suppr").disabled = !m; $("#dm_analyser").disabled = !m;
-  if (!m) { DM.lignes = []; $("#dm_meta").textContent = ""; $("#dm_filtres").classList.add("hidden"); $("#dm_liste").innerHTML = ""; $("#dm_count").textContent = ""; return; }
+  if (!m) { DM.lignes = []; $("#dm_meta").textContent = ""; $("#dm_filtres").classList.add("hidden"); $("#dm_export").classList.add("hidden"); $("#dm_liste").innerHTML = ""; $("#dm_count").textContent = ""; return; }
   dmMeta(m, m.cartes);
   $("#dm_liste").innerHTML = '<div class="muted small">Lecture du Damos…</div>';
   try {
@@ -4845,8 +4845,40 @@ function dmAfficher(d) {
   $("#dm_statut_wrap").classList.toggle("hidden", !DM.cible);
   if (!DM.cible) $("#dm_statut").value = "";
   $("#dm_csv").href = `/damos/${DM.id}/export.csv` + (DM.cible ? `?cible=${DM.cible.sha}` : "");
+  dmExport();
   dmBilan();
   dmFiltrer();
+}
+
+/* Ligne d'export A2L : le Damos seul à ses adresses, ou recalé aux adresses retrouvées dans le fichier à modifier. */
+function dmExport() {
+  $("#dm_export").classList.remove("hidden");
+  const base = dmBase(!!DM.cible), hex = !!(DM.cible && DM.cible.forme && DM.cible.forme !== "bin");
+  $("#dm_a2l").textContent = DM.cible ? "Exporter le Damos recalé (A2L)" : "Exporter le Damos en A2L";
+  $("#dm_a2l_adr_wrap").classList.toggle("hidden", !base);
+  $("#dm_a2l_adr").value = hex || (!DM.cible && DM.source === "a2l") ? "calculateur" : "fichier";
+  $("#dm_a2l_adr").options[1].textContent = "adresses du calculateur" + (base ? ` (+0x${base.toString(16).toUpperCase()})` : "");
+  $("#dm_a2l_ded_wrap").classList.toggle("hidden", !DM.cible);
+  $("#dm_a2l_out").textContent = "";
+}
+
+async function dmExporterA2l() {
+  const out = $("#dm_a2l_out"), q = new URLSearchParams({ adresses: $("#dm_a2l_adr").value });
+  if (DM.cible) { q.set("cible", DM.cible.sha); q.set("nom", DM.cible.nom); if ($("#dm_a2l_ded").checked) q.set("deduites", "1"); }
+  out.textContent = "Écriture de la description…"; $("#dm_a2l").disabled = true;
+  try {
+    const r = await fetch(`/damos/${DM.id}/export.a2l?${q}`);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Export impossible.");
+    const b = JSON.parse(r.headers.get("X-Damos-Export") || "{}"), nom = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "damos.a2l";
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = nom; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    out.innerHTML = `<b>${esc(nom)}</b> : ${b.cartes} carte${b.cartes > 1 ? "s" : ""}, ${b.axes} axe${b.axes > 1 ? "s" : ""}`
+      + (b.adresses === "calculateur" && b.base ? ` · adresses du calculateur (base 0x${b.base.toString(16).toUpperCase()})` : " · adresses = positions dans le fichier (à l'import, décalage 0)")
+      + (b.introuvables ? ` · ${b.introuvables} introuvable${b.introuvables > 1 ? "s" : ""} laissée${b.introuvables > 1 ? "s" : ""} de côté` : "")
+      + (b.deduites ? (b.deduites_incluses ? ` · ${b.deduites} position${b.deduites > 1 ? "s" : ""} déduite${b.deduites > 1 ? "s" : ""} marquée${b.deduites > 1 ? "s" : ""} « à vérifier »` : ` · ${b.deduites} position${b.deduites > 1 ? "s" : ""} déduite${b.deduites > 1 ? "s" : ""} laissée${b.deduites > 1 ? "s" : ""} de côté`) : "")
+      + (b.axes_sans_points ? ` · ${b.axes_sans_points} axe${b.axes_sans_points > 1 ? "s" : ""} sans points (absent du Damos ou non retrouvé) écrit${b.axes_sans_points > 1 ? "s" : ""} en indices` : "");
+  } catch (e) { out.textContent = e.message; }
+  $("#dm_a2l").disabled = false;
 }
 
 function dmBilan() {
@@ -5310,6 +5342,7 @@ if ($("#dm_sel")) {
     } catch (e) { out.textContent = e.message; }
     $("#dm_comparer").disabled = false;
   };
+  $("#dm_a2l").onclick = dmExporterA2l;
   $("#dm_appris_chercher").onclick = dmApprisChercher;
   $("#dm_appris_lancer").onclick = dmApprisLancer;
   $("#dm_appris_stop").onclick = () => { DM.apprisStop = true; };

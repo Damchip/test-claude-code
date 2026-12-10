@@ -724,6 +724,13 @@
             <input type="checkbox" id="dm_winols"> Adresses comme dans WinOLS <span id="dm_winols_base" class="muted small"></span></label>
           <a id="dm_csv" class="btn ghost sm" href="#">Exporter la liste (CSV)</a>
         </div>
+        <div id="dm_export" class="patch-row dm-export hidden">
+          <button id="dm_a2l" class="ghost sm" type="button" title="Une description A2L des cartes, à importer dans WinOLS ou un autre éditeur">Exporter en A2L</button>
+          <label id="dm_a2l_adr_wrap" class="hidden">Adresses <select id="dm_a2l_adr">
+            <option value="fichier">positions dans le fichier</option><option value="calculateur">adresses du calculateur</option></select></label>
+          <label id="dm_a2l_ded_wrap" class="dm-case hidden"><input type="checkbox" id="dm_a2l_ded"> avec les positions déduites (marquées « à vérifier »)</label>
+          <span id="dm_a2l_out" class="muted small"></span>
+        </div>
         <div class="dm-deux">
           <div class="dm-gauche">
             <div id="dm_count" class="muted small"></div>

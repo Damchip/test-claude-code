@@ -25,7 +25,7 @@ import struct
 import time
 from collections import OrderedDict
 
-from matcher import a2l, damos, memoire, ols
+from matcher import a2l, a2l_ecrit, damos, memoire, ols
 
 ID = re.compile(r"[0-9a-f]{16}")
 SHA = re.compile(r"[0-9a-f]{64}")
@@ -1081,6 +1081,34 @@ def fichier_modifie(data_dir, ident, sha):
             return fh.read()
     except OSError:
         raise ErreurDamos("Fichier modifié à préparer de nouveau (une retouche a été faite depuis).")
+
+
+def export_a2l(projet, resultats=None, base=0, titre="", deduites=False, taille=0):
+    """Le Damos en description A2L. Sans résultats : à ses propres adresses. Avec : « recalé », chaque carte à
+    l'adresse où elle a été retrouvée dans le fichier à modifier — les introuvables sont laissées de côté, les
+    positions déduites aussi sauf si on les demande (elles sont alors marquées « position à vérifier »).
+
+    base : ce qui s'ajoute à une position dans le fichier pour donner l'adresse écrite (0 : positions dans le fichier).
+    Renvoie (octets, {cartes, axes, axes_sans_points, dossiers, introuvables, deduites, deduites_incluses})."""
+    adresses, a_verifier, n = [], [], {"introuvables": 0, "deduites": 0, "deduites_incluses": bool(deduites)}
+    for i, c in enumerate(projet["cartes"]):
+        if resultats is None:
+            adresses.append({"adresse": c["adresse"], "x": (c.get("x") or {}).get("adresse"), "y": (c.get("y") or {}).get("adresse")})
+            continue
+        r = resultats[i]
+        if r.get("adresse") is None:
+            n["introuvables"] += 1
+            adresses.append(None)
+            continue
+        if r["statut"] == damos.DEDUITE:
+            n["deduites"] += 1
+            if not deduites:
+                adresses.append(None)
+                continue
+            a_verifier.append(i)
+        adresses.append({"adresse": r["adresse"], "x": (r.get("x") or {}).get("adresse"), "y": (r.get("y") or {}).get("adresse")})
+    contenu, bilan = a2l_ecrit.ecrire(projet, adresses, base, titre, a_verifier, lambda d: _nom_dossier(projet, d), taille)
+    return contenu, bilan | n
 
 
 def export_csv(projet, resultats=None, sep=";"):

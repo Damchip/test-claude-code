@@ -3,6 +3,16 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.78.0
+**Onglet Damos : exporter le Damos recalé en A2L**
+- *Exporter le Damos recalé (A2L)* : les cartes du Damos décrites aux adresses où elles ont été retrouvées dans ton
+  fichier, pour les importer dans WinOLS ou un autre éditeur. Sans fichier à modifier : le Damos seul.
+- Au choix : positions dans le fichier ou adresses du calculateur ; positions déduites laissées de côté ou incluses
+  (marquées « position à vérifier »). Les introuvables ne sont jamais exportées.
+- Repris : type de donnée, facteur et décalage, unité, axes rangés ou fixes, masques de bits, rangement par colonnes,
+  dossiers. Un axe non retrouvé est écrit en indices.
+- Le bilan de l'export est affiché (cartes, axes, ce qui est laissé de côté).
+
 ## v1.77.0
 **Onglet Damos : apprendre de la base de solutions (PC de l'atelier)**
 - *Ce que la base de solutions apprend à ce Damos* : les fiches dont l'ORI est du calculateur du Damos sont passées
