@@ -376,8 +376,8 @@ son nom, sa description, ses axes, son unité et son facteur.
    (hors du binaire) sont ignorées.
 2. **Parcourir le Damos seul**, ou déposer le **fichier à modifier** puis *Rechercher les cartes*.
 3. **Chercher** par nom ou description (plusieurs mots) ou par **adresse** — celle que WinOLS affiche (`F362F0`), la
-   position dans le fichier (`0x7362F0`) ou l'adresse dans ton fichier. Le début suffit (`f362` liste tout ce qui
-   commence ainsi, à partir de 4 chiffres) et une adresse entière au milieu d'une carte la trouve aussi. La recherche porte sur **tout** (cartes, courbes, valeurs seules) et tolère une faute de frappe : les
+   position dans le fichier (`0x7362F0`) ou l'adresse dans ton fichier. Le début suffit (`736` ou `f36` listent tout
+   ce qui commence ainsi) et une adresse entière au milieu d'une carte la trouve aussi. La recherche porte sur **tout** (cartes, courbes, valeurs seules) et tolère une faute de frappe : les
    résultats trouvés ainsi sont marqués **≈**. Filtres par type, résultat et dossier ; si un filtre cache des
    résultats, la page le dit et propose *Tout afficher*.
 4. Cliquer une carte : adresses dans le Damos et **dans ton fichier**, axes, valeurs réelles. Trois vues : valeurs du
