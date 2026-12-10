@@ -500,6 +500,119 @@ def _octets_differents(projet, a, b, resultats):
     return {"octets_differents": len(positions), "hors_cartes": len(hors), "plages_hors": groupes[:20], "plages_hors_total": len(groupes)}
 
 
+# --- reporter un travail (ORI + MOD d'un autre fichier) sur le fichier à modifier -------------------
+
+MODES_REPORT = ("ecart", "pct", "valeur")
+
+
+def _coordonnees(c, rang):
+    """(ligne, colonne) de la cellule de rang donné dans la mémoire — l'inverse de matcher.damos.cellule."""
+    return (rang % c["rows"], rang // c["rows"]) if c.get("par_colonnes") else (rang // c["cols"], rang % c["cols"])
+
+
+def _reelles(projet, c, fichier, adresse):
+    return damos._physique(damos._brutes(c, fichier, adresse, projet["gros_boutiste"]) or [], c["facteur"], c["decalage"])
+
+
+def _axes_reels(projet, c, fichier, r):
+    """Les valeurs des axes rangés dans le fichier, pour savoir si deux versions ont les mêmes points d'appui."""
+    v = damos.valeurs_carte(projet, c, fichier, r)
+    return v["x_cible"], v["y_cible"]
+
+
+def _nouvelle(mode, b, o, m):
+    """La valeur à écrire dans le fichier à modifier (b), connaissant celle de l'ORI source (o) et du MOD source (m)."""
+    if mode == "valeur":
+        return m
+    if mode == "pct" and o:
+        return b * (m / o)
+    return b + (m - o)
+
+
+def plan_report(data_dir, ident, sha, sha_ori, sha_mod):
+    """Ce que le MOD source change par rapport à son ORI, carte par carte, et ce qui peut en être reporté sur le
+    fichier à modifier (qui peut être d'une autre version du logiciel).
+
+    Renvoie {cartes: [{i, cellules, total, etat, coche, ecart_min, ecart_max, differentes_de_la_source,
+    touchees_differentes (parmi les cellules que le MOD change)}], non_comparees,
+    hors_cartes, octets_differents, mode_source}. etat :
+      « identique »    la carte du fichier à modifier est la même que dans l'ORI source : report exact ;
+      « differente »   elle en diffère déjà (autre version) : report possible, à regarder ;
+      « axes »         ses axes n'ont pas les mêmes points que ceux de la source : report risqué ;
+      « deduite »      sa position dans le fichier à modifier n'est pas prouvée ;
+      « introuvable »  elle n'a pas été retrouvée dans le fichier à modifier : pas de report."""
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    _, mod, res_mod, bilan = comparer(data_dir, ident, sha_ori, sha_mod)
+    _, ori, res_ori = analyser(data_dir, ident, sha_ori)
+    cartes = []
+    for d in bilan["differentes"]:
+        i = d["i"]
+        c, r, ro = projet["cartes"][i], resultats[i], res_ori[i]
+        ligne = dict(d, differentes_de_la_source=0, touchees_differentes=0)
+        if r.get("adresse") is None:
+            etat = "introuvable"
+        else:
+            source = _reelles(projet, c, ori, ro["adresse"])
+            ici = _reelles(projet, c, cible, r["adresse"])
+            modifie = _reelles(projet, c, mod, res_mod[i]["adresse"])
+            ligne["differentes_de_la_source"] = sum(1 for p, q in zip(source, ici) if p != q)
+            ligne["touchees_differentes"] = sum(1 for p, q, m in zip(source, ici, modifie) if p != m and p != q)
+            if r["statut"] == damos.DEDUITE:
+                etat = "deduite"
+            elif _axes_reels(projet, c, ori, ro) != _axes_reels(projet, c, cible, r):
+                etat = "axes"
+            else:
+                etat = "differente" if ligne["differentes_de_la_source"] else "identique"
+        cartes.append(ligne | {"etat": etat, "coche": etat == "identique"})
+    return {"cartes": cartes, "non_comparees": bilan["non_comparees"], "mode_source": bilan["mode"],
+            "hors_cartes": bilan.get("hors_cartes"), "octets_differents": bilan.get("octets_differents"),
+            "plages_hors": bilan.get("plages_hors", []), "plages_hors_total": bilan.get("plages_hors_total", 0)}
+
+
+def reporter(data_dir, ident, sha, sha_ori, sha_mod, indices, mode="ecart"):
+    """Écrit, comme des retouches de l'éditeur, ce que le MOD source change dans les cartes choisies.
+
+    mode : « ecart » (même écart que dans la source), « pct » (même pourcentage) ou « valeur » (la valeur du MOD).
+    Rien n'est écrit dans le fichier déposé : les retouches s'ajoutent à celles de l'éditeur, où elles se relisent et
+    s'annulent. Renvoie {cartes, cellules, bornees, refusees: [{i, raison}]}."""
+    if mode not in MODES_REPORT:
+        raise ErreurDamos("Façon de reporter inconnue.")
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    _, mod, res_mod, bilan = comparer(data_dir, ident, sha_ori, sha_mod)
+    _, ori, res_ori = analyser(data_dir, ident, sha_ori)
+    differentes = {d["i"] for d in bilan["differentes"]}
+    faites = cellules = bornees = 0
+    refusees = []
+    for i in dict.fromkeys(indices if isinstance(indices, list) else []):
+        if isinstance(i, bool) or not isinstance(i, int) or i not in differentes:
+            refusees.append({"i": i, "raison": "le MOD source ne change pas cette carte"})
+            continue
+        c, r = projet["cartes"][i], resultats[i]
+        if r.get("adresse") is None:
+            refusees.append({"i": i, "raison": "carte non retrouvée dans le fichier à modifier"})
+            continue
+        o = _reelles(projet, c, ori, res_ori[i]["adresse"])
+        m = _reelles(projet, c, mod, res_mod[i]["adresse"])
+        # on part des valeurs du fichier déposé, pas de ses retouches : reporter deux fois donne le même résultat
+        # (une cellule déjà retouchée à la main dans ces cartes prend la valeur du report)
+        b = _reelles(projet, c, cible, r["adresse"])
+        liste = []
+        for rang, (vb, vo, vm) in enumerate(zip(b, o, m)):
+            if vo == vm or vb is None or vo is None or vm is None:
+                continue
+            ligne, col = _coordonnees(c, rang)
+            liste.append([ligne, col, _nouvelle(mode, vb, vo, vm)])
+        if not liste:
+            continue
+        try:
+            _, n = modifier(data_dir, ident, sha, i, liste, confirme=True)
+        except ErreurDamos as e:
+            refusees.append({"i": i, "raison": str(e)})
+            continue
+        faites, cellules, bornees = faites + 1, cellules + len(liste), bornees + n
+    return {"cartes": faites, "cellules": cellules, "bornees": bornees, "refusees": refusees}
+
+
 # --- ce que l'interface affiche --------------------------------------------------------------------
 
 COLONNES = ("i", "nom", "desc", "type", "cols", "rows", "unite", "dossiers", "adresse_damos", "adresse", "statut",

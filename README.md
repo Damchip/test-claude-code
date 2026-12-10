@@ -428,6 +428,23 @@ d'octets diffèrent **hors des cartes retrouvées** (checksums, zones que le Dam
 Sinon les cartes sont cherchées dans chacun des deux fichiers. Les cartes non retrouvées ne sont pas comparées, et
 c'est dit.
 
+### Reporter un travail existant
+
+Tu as l'ORI et le MOD d'un véhicule, et le fichier d'un autre véhicule au même calculateur mais d'une autre version du
+logiciel. Une fois ce fichier analysé, ouvre *Reporter un travail existant*, choisis l'ORI et le MOD du travail :
+
+- l'outil liste les cartes du Damos que le MOD change par rapport à son ORI, avec le nombre de cellules et l'écart ;
+- pour chacune, il dit où elle en est **dans ton fichier** : *identique à l'ORI du travail* (report exact, cochée
+  d'office), *diffère déjà de l'ORI du travail* (autre version : à relire ; l'outil précise si les cellules à changer
+  partent de la même valeur), *axes différents* (une même cellule ne correspond plus au même point de fonctionnement),
+  *position à vérifier*, ou *introuvable* (pas de report) ;
+- tu choisis la façon de reporter — **même écart**, **même pourcentage** ou **valeur du MOD** — puis *Reporter les
+  cartes cochées*.
+
+Le report s'écrit comme des retouches de l'éditeur : tu le relis carte par carte (filtre *Retouchées*), tu peux
+l'annuler, et ton fichier déposé n'est pas modifié. Reporter deux fois ne cumule pas. Les octets que le MOD change
+**hors des cartes retrouvées** (checksums, zones non décrites) ne sont pas reportés ; leur nombre est indiqué.
+
 ### Éditeur
 
 Une fois le fichier à modifier déposé, la fiche d'une carte **retrouvée** devient modifiable :

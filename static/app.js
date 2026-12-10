@@ -4710,7 +4710,7 @@ async function loadDamos(garder) {
 
 async function dmChoisir() {
   DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.modifs = null; DM.prepare = null; DM.sel = null;
-  DM.confirmees = new Set(); DM.autre = null; dmBandeau(); dmComparaison();
+  DM.confirmees = new Set(); DM.autre = null; DM.report = null; dmBandeau(); dmComparaison();
   $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
   $("#dm_seul").classList.add("hidden");
   const m = DM.liste.find(x => x.id === DM.id);
@@ -4853,7 +4853,7 @@ async function dmAnalyser(fd) {
   try {
     const d = await dmJSON(`/damos/${DM.id}/analyser`, { method: "POST", body: fd });
     DM.cible = d.cible; DM.carte = null; $("#dm_detail").innerHTML = ""; $("#dm_out").textContent = "";
-    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; dmBandeau(); dmComparaison();
+    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; DM.report = null; dmBandeau(); dmComparaison();
     $("#dm_seul").classList.remove("hidden");
     dmAfficher(d);
   } catch (e) { $("#dm_out").textContent = e.message; }
@@ -4863,6 +4863,8 @@ async function dmAnalyser(fd) {
 /* Ligne « Comparer avec un autre fichier » : visible une fois le fichier à modifier analysé ; résumé de la comparaison. */
 function dmComparaison() {
   $("#dm_comparer_row").classList.toggle("hidden", !DM.cible);
+  $("#dm_report_bloc").classList.toggle("hidden", !DM.cible);
+  if (!DM.cible || !DM.report) { DM.report = null; $("#dm_rep_plan").innerHTML = ""; $("#dm_rep_out").textContent = ""; }
   $("#dm_comparer_fin").classList.toggle("hidden", !DM.autre);
   const out = $("#dm_comparer_out");
   if (!DM.autre) { out.textContent = ""; return; }
@@ -4873,6 +4875,43 @@ function dmComparaison() {
       ? ` · ${b.octets_differents} octet${b.octets_differents > 1 ? "s" : ""} différent${b.octets_differents > 1 ? "s" : ""}`
         + (b.hors_cartes ? `, dont <b>${b.hors_cartes} hors des cartes retrouvées</b> <span title="Checksums, zones que le Damos ne décrit pas, cartes non retrouvées">(${b.plages_hors.slice(0, 6).map(p => dmAdr(p[0], true)).join(", ")}${b.plages_hors_total > 6 ? "…" : ""})</span>` : ", tous dans des cartes retrouvées")
       : " · les deux fichiers n'ont pas le même découpage : les cartes ont été cherchées dans chacun");
+}
+
+/* ----- Reporter un travail existant (ORI + MOD d'un autre fichier) sur le fichier à modifier ----- */
+const DM_ETATS_REPORT = {
+  identique: ["ok", "identique à l'ORI du travail", "La carte de ton fichier est la même que dans l'ORI du travail : le report est exact."],
+  differente: ["warn", "diffère déjà de l'ORI du travail", "Autre version du logiciel : la carte n'a pas les mêmes valeurs de départ. Report possible, à relire."],
+  axes: ["danger", "axes différents", "Les axes de cette carte n'ont pas les mêmes points dans les deux logiciels : une même cellule ne correspond plus au même point de fonctionnement."],
+  deduite: ["", "position à vérifier", "La position de cette carte dans ton fichier n'est pas prouvée : vérifie-la avant de reporter."],
+  introuvable: ["danger", "introuvable dans ton fichier", "Carte non retrouvée dans ton fichier : rien ne peut y être reporté."],
+};
+
+function dmPlanReport() {
+  const d = DM.report, el = $("#dm_rep_plan");
+  if (!d) { el.innerHTML = ""; return; }
+  const n = d.cartes.length, signe = v => v == null ? "—" : (v > 0 ? "+" : "") + (+v.toFixed(4));
+  if (!n) { el.innerHTML = `<div class="muted small">Entre ${esc(d.ori.nom)} et ${esc(d.mod.nom)}, aucune carte de ce Damos ne diffère${d.hors_cartes ? ` (mais ${d.hors_cartes} octets diffèrent hors des cartes retrouvées)` : ""}.</div>`; return; }
+  el.innerHTML = `<div class="dm-rep-tete">Entre <b>${esc(d.ori.nom)}</b> et <b>${esc(d.mod.nom)}</b>, <b>${n} carte${n > 1 ? "s" : ""}</b> de ce Damos ${n > 1 ? "changent" : "change"}.
+      ${d.hors_cartes ? `<span class="muted small">${d.hors_cartes} octets changent aussi hors des cartes retrouvées (checksums, zones non décrites) : ils ne sont pas reportés.</span>` : ""}
+      ${d.non_comparees ? `<span class="muted small">${d.non_comparees} cartes non retrouvées dans l'ORI du travail n'ont pas pu être comparées.</span>` : ""}</div>
+    <table class="dm-table dm-rep-table"><thead><tr><th></th><th>Carte</th><th>Description</th><th>Cellules changées</th><th>Écart dans le travail</th><th>Dans ton fichier</th></tr></thead><tbody>`
+    + d.cartes.map(x => {
+      const l = DM.lignes[x.i] || [], e = DM_ETATS_REPORT[x.etat];
+      const precision = x.etat === "differente" || x.etat === "axes" ? ` <span class="muted small">${x.touchees_differentes ? `${x.touchees_differentes} des cellules à changer n'ont pas la même valeur de départ` : "mais les cellules à changer ont la même valeur de départ"}</span>` : "";
+      return `<tr><td><input type="checkbox" class="dm-rep-coche" value="${x.i}" ${x.coche ? "checked" : ""} ${x.etat === "introuvable" ? "disabled" : ""}></td>
+        <td class="dm-nom"><a href="#" data-ouvrir-carte="${x.i}">${esc(l[DM_C.nom] || "")}</a></td><td>${esc(l[DM_C.desc] || "")}</td>
+        <td>${x.cellules} / ${x.total}</td><td class="dm-adr">${x.ecart_min === x.ecart_max ? signe(x.ecart_min) : `de ${signe(x.ecart_min)} à ${signe(x.ecart_max)}`} ${esc(l[DM_C.unite] || "")}</td>
+        <td><span class="badge ${e[0]}" title="${e[2]}">${e[1]}</span>${precision}</td></tr>`;
+    }).join("") + `</tbody></table>
+    <div class="patch-row dm-rep-actions">
+      <label>Façon de reporter <select id="dm_rep_mode">
+        <option value="ecart">Même écart (+2 dans le travail = +2 ici)</option>
+        <option value="pct">Même pourcentage (+10 % dans le travail = +10 % ici)</option>
+        <option value="valeur">Valeur du MOD (la cellule prend la valeur du MOD)</option></select></label>
+      <button type="button" class="ghost sm" id="dm_rep_tout">Cocher tout ce qui est reportable</button>
+      <button type="button" id="dm_rep_appliquer">Reporter les cartes cochées</button>
+      <span id="dm_rep_fait" class="muted small">Seules les cartes identiques à l'ORI du travail sont cochées d'office. Le report s'ajoute aux retouches de l'éditeur : tu le relis et tu peux l'annuler.</span>
+    </div>`;
 }
 
 /* ----- Éditeur : sélection de cellules et retouches du fichier à modifier ----- */
@@ -5164,6 +5203,34 @@ if ($("#dm_sel")) {
     } catch (e) { out.textContent = e.message; }
     $("#dm_comparer").disabled = false;
   };
+  $("#dm_rep_voir").onclick = async () => {
+    const ori = $("#dm_rep_ori").files[0], mod = $("#dm_rep_mod").files[0], out = $("#dm_rep_out");
+    if (!ori || !mod) { out.textContent = "Choisis l'ORI et le MOD du travail."; return; }
+    const fd = new FormData(); fd.append("ori", ori); fd.append("mod", mod);
+    out.textContent = "Comparaison de l'ORI et du MOD… (jusqu'à une demi-minute si le logiciel est différent)"; $("#dm_rep_voir").disabled = true;
+    try { DM.report = await dmJSON(`/damos/${DM.id}/report?cible=${DM.cible.sha}`, { method: "POST", body: fd }); out.textContent = ""; dmPlanReport(); }
+    catch (e) { out.textContent = e.message; }
+    $("#dm_rep_voir").disabled = false;
+  };
+  $("#dm_rep_plan").addEventListener("click", async e => {
+    if (e.target.dataset.ouvrirCarte) { e.preventDefault(); dmOuvrir(+e.target.dataset.ouvrirCarte); return; }
+    if (e.target.id === "dm_rep_tout") { document.querySelectorAll(".dm-rep-coche:not(:disabled)").forEach(c => { c.checked = true; }); return; }
+    if (e.target.id !== "dm_rep_appliquer") return;
+    const cartes = [...document.querySelectorAll(".dm-rep-coche:checked")].map(c => +c.value), fait = $("#dm_rep_fait");
+    if (!cartes.length) { fait.textContent = "Coche au moins une carte."; return; }
+    e.target.disabled = true; fait.textContent = "Report…";
+    try {
+      const d = await postJSON(`/damos/${DM.id}/report/appliquer?cible=${DM.cible.sha}`, { ori: DM.report.ori.sha, mod: DM.report.mod.sha, mode: $("#dm_rep_mode").value, cartes });
+      dmApresRetouche({ modifs: d.modifs });
+      $("#dm_statut").value = "retouche"; $("#dm_q").value = ""; dmFiltrer();
+      fait.innerHTML = `<b>${d.cartes} carte${d.cartes > 1 ? "s" : ""} reportée${d.cartes > 1 ? "s" : ""}</b> (${d.cellules} cellules)`
+        + (d.bornees ? ` · ${d.bornees} valeur${d.bornees > 1 ? "s" : ""} ramenée${d.bornees > 1 ? "s" : ""} à la limite de la cellule` : "")
+        + (d.refusees.length ? ` · ${d.refusees.length} non reportée${d.refusees.length > 1 ? "s" : ""} : ${esc(d.refusees[0].raison)}` : "")
+        + ". Relis-les dans la liste (filtre « Retouchées »), puis prépare le fichier.";
+      if (DM.carte != null) dmOuvrir(DM.carte);
+    } catch (err) { fait.textContent = err.message; }
+    e.target.disabled = false;
+  });
   $("#dm_comparer_fin").onclick = () => {
     DM.autre = null; $("#dm_autre").value = "";
     if ($("#dm_statut").value === "autre") $("#dm_statut").value = "";

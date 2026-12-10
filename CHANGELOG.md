@@ -3,6 +3,18 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.76.0
+**Onglet Damos : reporter un travail existant (ORI + MOD) sur un fichier d'une autre version du logiciel**
+- *Reporter un travail existant* : choisis l'ORI et le MOD d'un autre véhicule ; l'outil liste les cartes nommées que
+  le MOD change, et dit pour chacune où elle en est dans ton fichier — identique à l'ORI du travail, différente (autre
+  version), axes différents, position à vérifier, introuvable.
+- Trois façons de reporter : **même écart**, **même pourcentage**, **valeur du MOD**. Seules les cartes identiques à
+  l'ORI du travail sont cochées d'office.
+- Le report s'écrit comme des retouches de l'éditeur : relecture carte par carte, annulation, fichier déposé intact.
+  Reporter deux fois ne cumule pas.
+- Les octets changés hors des cartes retrouvées (checksums…) ne sont pas reportés, et leur nombre est indiqué.
+- Noté au journal.
+
 ## v1.75.0
 **Onglet Damos : trouver le Damos d'un fichier, et comparer deux fichiers avec les noms du Damos**
 - **Trouver le Damos de ce fichier** : dépose l'ORI du véhicule, l'outil classe les Damos de la bibliothèque (part des

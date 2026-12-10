@@ -683,6 +683,16 @@
           <button id="dm_comparer_fin" class="ghost sm hidden" type="button">Arrêter la comparaison</button>
           <span id="dm_comparer_out" class="muted small"></span>
         </div>
+        <details id="dm_report_bloc" class="dm-report hidden">
+          <summary>Reporter un travail existant sur ce fichier (l'ORI et le MOD d'un autre véhicule, même calculateur)</summary>
+          <div class="patch-row">
+            <label>ORI du travail <input type="file" id="dm_rep_ori"></label>
+            <label>MOD du travail <input type="file" id="dm_rep_mod"></label>
+            <button id="dm_rep_voir" class="ghost" type="button">Voir ce qui peut être reporté</button>
+            <span id="dm_rep_out" class="muted small"></span>
+          </div>
+          <div id="dm_rep_plan"></div>
+        </details>
         <div id="dm_modifs" class="dm-modifs hidden"></div>
         <div id="dm_filtres" class="patch-row dm-filtres hidden">
           <input type="search" id="dm_q" placeholder="Chercher : nom, description (plusieurs mots : advance lambda) ou adresse, même incomplète (F362F0, f362, 0x7362F0)" autocomplete="off">
