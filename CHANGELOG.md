@@ -3,6 +3,12 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.72.2
+**Onglet Damos : recherche par début d'adresse**
+- Taper le **début d'une adresse** suffit (à partir de 4 chiffres, ou moins après `0x`) : `f362` liste toutes les
+  cartes dont l'adresse commence ainsi, dans l'écriture de WinOLS comme en position dans le fichier, côté Damos et côté
+  fichier à modifier. Avant, seule une adresse entière était reconnue : `f362` répondait « Aucune carte ne correspond ».
+
 ## v1.72.1
 **Onglet Damos : la recherche trouve aussi les valeurs seules, les adresses de WinOLS et les mots mal orthographiés**
 - **La liste montre tout de base** (cartes, courbes et valeurs seules). Avant, le filtre « Cartes et courbes » était

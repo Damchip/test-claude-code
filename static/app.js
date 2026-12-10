@@ -4643,14 +4643,32 @@ function dmApproches(mot) {
   return out;
 }
 
-/* Un mot tapé qui est une adresse (F362F0, 0x7362F0, 730222h) : les positions qu'il peut désigner dans le binaire. */
+/* Un mot tapé qui est une adresse, entière ou seulement son début (F362F0, f362, 0x7362F0, 730222h).
+   Renvoie { debut, positions } : debut = les chiffres tapés (une adresse qui commence ainsi convient), positions = ce
+   que l'adresse entière peut désigner dans le binaire (pour trouver la carte qui la contient). */
 function dmAdresses(mot) {
   const m = /^(0x)?([0-9a-f]+)h?$/.exec(mot);
-  if (!m || (!m[1] && m[2].length < 5) || m[2].length > 8) return null;
-  const v = parseInt(m[2], 16), out = new Set([v]);
-  if (DM.base && v >= DM.base) out.add(v - DM.base);
-  if (DM.taille && v >= DM.taille && !(DM.taille & (DM.taille - 1))) out.add(v % DM.taille);   // base inconnue : modulo la taille
-  return [...out];
+  if (!m) return null;
+  const chiffres = m[2].replace(/^0+/, "");
+  if (!chiffres || chiffres.length > 8 || (!m[1] && chiffres.length < 4)) return null;
+  const v = parseInt(chiffres, 16), positions = new Set();
+  if (m[1] || chiffres.length >= 5) {
+    positions.add(v);
+    if (DM.base && v >= DM.base) positions.add(v - DM.base);
+    if (DM.taille && v >= DM.taille && !(DM.taille & (DM.taille - 1))) positions.add(v % DM.taille);   // base inconnue : modulo la taille
+  }
+  return { debut: chiffres, positions: [...positions] };
+}
+
+/* Les écritures possibles des adresses d'une ligne : position dans le binaire et adresse WinOLS, Damos et fichier. */
+function dmEcritures(l) {
+  const out = [];
+  for (const v of [l[DM_C.adrDamos], l[DM_C.adr]]) {
+    if (v == null) continue;
+    out.push(v.toString(16));
+    if (DM.base) out.push((v + DM.base).toString(16));
+  }
+  return out;
 }
 const dmDims = l => l[DM_C.type] === "carte" ? `carte ${l[DM_C.cols]}×${l[DM_C.rows]}` : l[DM_C.type] === "courbe" ? `courbe ${l[DM_C.cols]}` : "valeur";
 
@@ -4755,7 +4773,8 @@ function dmFiltrer() {
     for (const { m, adr, approches } of mots) {
       if (texte.includes(m)) continue;
       const a = l[DM_C.adrDamos], f = l[DM_C.adr], n = l[DM_C.octets];
-      if (adr && adr.some(v => (v >= a && v < a + n) || (f != null && v >= f && v < f + n))) continue;
+      if (adr && (adr.positions.some(v => (v >= a && v < a + n) || (f != null && v >= f && v < f + n))
+        || dmEcritures(l).some(t => t.startsWith(adr.debut)))) continue;
       if (approches.some(t => texte.includes(t))) { approche = true; continue; }
       garde = false; break;
     }

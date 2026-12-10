@@ -168,11 +168,11 @@ class InterfaceTests(unittest.TestCase):
         page = self.c.get("/").get_data(as_text=True)
         types = re.search(r'<select id="dm_type">(.*?)</select>', page, re.S).group(1)
         self.assertEqual(re.findall(r'<option value="([^"]*)"', types)[0], "")         # de base : tous les types, valeurs seules comprises
-        for attendu in ('id="dm_winols"', 'id="dm_winols_wrap"', "ou adresse (F362F0, 0x7362F0)"):
+        for attendu in ('id="dm_winols"', 'id="dm_winols_wrap"', "(F362F0, f362, 0x7362F0)"):
             self.assertIn(attendu, page)
         with open(os.path.join(ROOT, "static", "app.js"), encoding="utf-8") as fh:
             js = fh.read()
-        for attendu in ("function dmAdresses(", "function dmApproches(", 'id="dm_tout"', "l[DM_C.dossiers].includes(+dossier)"):
+        for attendu in ("function dmAdresses(", "function dmEcritures(", "t.startsWith(adr.debut)", "function dmApproches(", 'id="dm_tout"', "l[DM_C.dossiers].includes(+dossier)"):
             self.assertIn(attendu, js)
 
 
