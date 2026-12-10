@@ -3,6 +3,26 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.72.0
+**Nouvel onglet Damos : retrouver les cartes d'un projet WinOLS dans le fichier à modifier**
+- **Import d'un projet .ols** (administrateur) : cartes, courbes et valeurs seules avec nom, description, dossier, unité,
+  facteur, décalage, taille et signe des cellules, axes (dans le binaire ou à valeurs fixes) et binaire d'origine.
+  L'ordre des octets est déduit des axes. Le projet .ols n'est pas conservé.
+- **Recherche des cartes dans un autre fichier du même calculateur**, y compris d'une autre version de logiciel :
+  chaque carte reçoit son adresse dans ton fichier et un résultat — *identique*, *valeurs différentes*, *position
+  déduite* (à vérifier) ou *introuvable* — avec une note de confiance.
+- **Recherche par nom ou description**, filtres par type, résultat et dossier ; fiche de chaque carte avec ses valeurs
+  réelles (fichier, Damos, écart), ses axes et ses adresses ; copie du tableau ; export CSV de toutes les adresses.
+- Le Damos se parcourt aussi seul, sans fichier à modifier.
+- Le fichier déposé est gardé 48 h. **En ligne, l'onglet est désactivé de base** ; un administrateur l'active dans
+  l'onglet (case « Autoriser les Damos sur ce site en ligne »). Sur le PC de l'atelier, il est toujours disponible.
+- Import, suppression et réglage sont réservés aux administrateurs et notés au journal ; la recherche est ouverte à tous
+  les techniciens.
+
+**Limites connues**
+- Lecture établie sur des projets « OLS 5.0 » ; un projet d'une structure différente est refusé avec un message.
+- L'onglet situe les cartes, il ne modifie pas le fichier.
+
 ## v1.71.0
 **Prestations : noms modifiables et ajout de tes propres prestations** (Fileservice → Tarifs des prestations)
 - **Renommer** : le nom et la description de chaque prestation et service se modifient dans la liste, comme les prix ;

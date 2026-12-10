@@ -237,12 +237,13 @@ function esc(s){return (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;"
 
 function showView(v) {
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.view === v));
-  ["search", "solutions", "import", "viz", "patch", "batch", "dash", "jobs", "inbox", "enligne", "fs", "clients", "inspect"].forEach(name => {
+  ["search", "solutions", "import", "viz", "damos", "patch", "batch", "dash", "jobs", "inbox", "enligne", "fs", "clients", "inspect"].forEach(name => {
     const el = document.getElementById("view-" + name);
     if (el) el.classList.toggle("hidden", name !== v);
   });
   if (v === "solutions") loadSolutions();
   if (v === "viz") initViz();
+  if (v === "damos") loadDamos();
   if (v === "patch") initPatch();
   if (v === "dash") initDash();
   if (v === "jobs" && !window.openingDos) loadJobs();
@@ -4593,6 +4594,250 @@ if ($("#tarifsCard")) {
     if (!confirm(`Supprimer la prestation « ${nom} » ?\nLes demandes déjà passées la gardent sur leur récapitulatif.`)) return;
     tr.remove();
     enregistrerTarifs(tarifsSaisis(false), `« ${nom} » supprimée.`);
+  });
+}
+
+/* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false };
+const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossier: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13 };
+const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
+const DM_MAX_LIGNES = 300;
+const dmHex = v => v == null ? "—" : "0x" + v.toString(16).toUpperCase();
+const dmDims = l => l[DM_C.type] === "carte" ? `carte ${l[DM_C.cols]}×${l[DM_C.rows]}` : l[DM_C.type] === "courbe" ? `courbe ${l[DM_C.cols]}` : "valeur";
+
+async function dmJSON(url, options) {
+  const r = await fetch(url, options);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.error) throw new Error(d.error || "Erreur " + r.status);
+  return d;
+}
+
+async function loadDamos(garder) {
+  if (!$("#dm_sel")) return;
+  let d;
+  try { d = await dmJSON("/damos"); } catch (e) { $("#dm_out").textContent = e.message; return; }
+  DM.liste = d.damos;
+  $("#dm_reglage").classList.toggle("hidden", !d.en_ligne);
+  $("#dm_enligne").checked = d.autorise;
+  $("#dm_interdit").classList.toggle("hidden", d.autorise);
+  $("#dm_corps").classList.toggle("hidden", !d.autorise);
+  if (!d.autorise) return;
+  const avant = garder || DM.id;
+  $("#dm_sel").innerHTML = DM.liste.length
+    ? DM.liste.map(m => `<option value="${m.id}">${esc(m.titre)}</option>`).join("")
+    : '<option value="">— aucun Damos importé —</option>';
+  if (DM.liste.some(m => m.id === avant)) $("#dm_sel").value = avant;
+  if ($("#dm_sel").value !== DM.id || !DM.charge) dmChoisir();
+}
+
+async function dmChoisir() {
+  DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true;
+  $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
+  $("#dm_seul").classList.add("hidden");
+  const m = DM.liste.find(x => x.id === DM.id);
+  $("#dm_suppr").disabled = !m; $("#dm_analyser").disabled = !m;
+  if (!m) { DM.lignes = []; $("#dm_meta").textContent = ""; $("#dm_filtres").classList.add("hidden"); $("#dm_liste").innerHTML = ""; $("#dm_count").textContent = ""; return; }
+  const i = m.infos || {};
+  $("#dm_meta").textContent = [`${m.cartes.carte} cartes, ${m.cartes.courbe} courbes, ${m.cartes.valeur} valeurs seules`,
+    `binaire de ${(m.taille_binaire / 1048576).toFixed(m.taille_binaire % 1048576 ? 2 : 0)} Mo (${m.gros_boutiste ? "gros" : "petit"}-boutiste)`,
+    i.materiel ? "matériel " + i.materiel : "", i.annee || "", i.puissance || "",
+    m.hors_binaire ? `${m.hors_binaire} variables de mesure ignorées` : "", "importé le " + m.importe_le.slice(0, 10)].filter(Boolean).join(" · ");
+  $("#dm_liste").innerHTML = '<div class="muted small">Lecture du Damos…</div>';
+  try {
+    const d = await dmJSON(`/damos/${DM.id}/cartes`);
+    dmAfficher(d);
+  } catch (e) { $("#dm_liste").innerHTML = ""; $("#dm_out").textContent = e.message; }
+}
+
+function dmAfficher(d) {
+  DM.lignes = d.lignes;
+  DM.recherche = d.lignes.map(l => (l[DM_C.nom] + " " + l[DM_C.desc]).toLowerCase());
+  const dossier = $("#dm_dossier").value;
+  $("#dm_dossier").innerHTML = '<option value="">Tous</option>' + d.dossiers.map(x => `<option value="${x[0]}">${esc(x[1])} (${x[2]})</option>`).join("");
+  $("#dm_dossier").value = d.dossiers.some(x => String(x[0]) === dossier) ? dossier : "";
+  $("#dm_filtres").classList.remove("hidden");
+  $("#dm_statut_wrap").classList.toggle("hidden", !DM.cible);
+  if (!DM.cible) $("#dm_statut").value = "";
+  $("#dm_csv").href = `/damos/${DM.id}/export.csv` + (DM.cible ? `?cible=${DM.cible.sha}` : "");
+  dmBilan();
+  dmFiltrer();
+}
+
+function dmBilan() {
+  if (!DM.cible) { $("#dm_bilan").innerHTML = ""; return; }
+  const noms = { carte: "cartes", courbe: "courbes", valeur: "valeurs seules" };
+  const lignes = Object.keys(noms).map(t => {
+    const n = { identique: 0, modifiee: 0, deduite: 0, introuvable: 0 };
+    let total = 0;
+    for (const l of DM.lignes) if (l[DM_C.type] === t) { n[l[DM_C.statut]]++; total++; }
+    if (!total) return "";
+    const pc = Math.round(100 * (total - n.introuvable) / total);
+    return `<div><b>${total} ${noms[t]}</b> : ${pc} % retrouvées — <span class="badge ok">${n.identique} à l'identique</span>
+      <span class="badge warn">${n.modifiee} valeurs différentes</span> <span class="badge">${n.deduite} positions déduites</span>
+      <span class="badge danger">${n.introuvable} introuvables</span></div>`;
+  }).join("");
+  const c = DM.cible;
+  $("#dm_bilan").innerHTML = `<div class="muted small">${esc(c.nom)} · ${(c.taille / 1048576).toFixed(2)} Mo${c.meme_taille ? "" : " · taille différente du binaire du Damos"}</div>` + lignes;
+}
+
+function dmFiltrer() {
+  const mots = $("#dm_q").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const type = $("#dm_type").value, statut = $("#dm_statut").value, dossier = $("#dm_dossier").value;
+  const out = [];
+  let total = 0;
+  for (let k = 0; k < DM.lignes.length; k++) {
+    const l = DM.lignes[k];
+    if (type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type) continue;
+    if (statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut) continue;
+    if (dossier && String(l[DM_C.dossier]) !== dossier) continue;
+    if (mots.length && !mots.every(m => DM.recherche[k].includes(m))) continue;
+    total++;
+    if (out.length < DM_MAX_LIGNES) out.push(l);
+  }
+  $("#dm_count").textContent = total ? `${total} résultat${total > 1 ? "s" : ""}` + (total > out.length ? ` — les ${out.length} premiers sont affichés, précise la recherche` : "") : "Aucune carte ne correspond.";
+  const avecCible = !!DM.cible;
+  $("#dm_liste").innerHTML = out.length ? `<table class="dm-table"><thead><tr><th>Nom</th><th>Description</th><th>Forme</th><th>Unité</th>
+      <th>Adresse Damos</th>${avecCible ? "<th>Adresse fichier</th><th>Résultat</th>" : ""}</tr></thead><tbody>` + out.map(l => {
+    const st = DM_STATUTS[l[DM_C.statut]];
+    return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}</td><td>${esc(l[DM_C.desc])}</td>
+      <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmHex(l[DM_C.adrDamos])}</td>`
+      + (avecCible ? `<td class="dm-adr">${dmHex(l[DM_C.adr])}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}</td>` : "") + "</tr>";
+  }).join("") + "</tbody></table>" : "";
+}
+
+function dmNombre(v, dec) {
+  if (v == null) return "—";
+  const d = Math.max(0, Math.min(dec || 0, 4));
+  return Number.isInteger(v) && !d ? String(v) : v.toFixed(d || (Number.isInteger(v) ? 0 : 2));
+}
+
+async function dmOuvrir(i) {
+  DM.carte = i;
+  document.querySelectorAll("#dm_liste tr.sel").forEach(tr => tr.classList.remove("sel"));
+  const tr = document.querySelector(`#dm_liste tr[data-i="${i}"]`);
+  if (tr) tr.classList.add("sel");
+  $("#dm_detail").innerHTML = '<div class="muted small">Lecture…</div>';
+  try {
+    DM.detail = await dmJSON(`/damos/${DM.id}/carte/${i}` + (DM.cible ? `?cible=${DM.cible.sha}` : ""));
+    DM.vue = DM.detail.valeurs.z_cible ? "fichier" : "damos";
+    dmDetail();
+  } catch (e) { $("#dm_detail").innerHTML = `<div class="muted small">${esc(e.message)}</div>`; }
+}
+
+const DM_EXPLICATIONS = {
+  identique: "Retrouvée à l'identique : mêmes octets que dans le Damos, à l'adresse indiquée.",
+  modifiee: "Retrouvée, avec des valeurs différentes de celles du Damos (les cellules qui diffèrent sont encadrées).",
+  deduite: "Position déduite de ses voisines, sans preuve dans ses propres valeurs : à vérifier avant de modifier.",
+  introuvable: "Non retrouvée dans ce fichier : seules les valeurs du Damos sont affichées.",
+};
+
+function dmDetail() {
+  const c = DM.detail, v = c.valeurs;
+  const fichier = DM.vue !== "damos" && v.z_cible;
+  const z = DM.vue === "damos" || !v.z_cible ? v.z : v.z_cible;
+  const x = (fichier && v.x_cible) || v.x, y = (fichier && v.y_cible) || v.y;
+  const ecart = DM.vue === "ecart" && v.z_cible;
+  let mini = Infinity, maxi = -Infinity;
+  for (const ligne of z) for (const n of ligne) { if (n < mini) mini = n; if (n > maxi) maxi = n; }
+  const cellule = (r, k) => {
+    const n = z[r][k], ref = v.z[r][k], autre = v.z_cible ? v.z_cible[r][k] : null;
+    const differe = autre != null && autre !== ref;
+    const t = maxi > mini ? (n - mini) / (maxi - mini) : 0.5;
+    const texte = ecart ? (differe ? (autre - ref > 0 ? "+" : "") + dmNombre(autre - ref, Math.max(c.decimales, 1)) : "·") : dmNombre(n, c.decimales);
+    return `<td class="${differe ? "dm-diff" : ""}" style="background:hsla(${Math.round(210 - 210 * t)},70%,45%,${ecart ? 0 : .28})"
+      title="${differe ? `Damos : ${dmNombre(ref, c.decimales)} · fichier : ${dmNombre(autre, c.decimales)}` : ""}">${texte}</td>`;
+  };
+  const ax = c.axes.x, ay = c.axes.y;
+  let table = "";
+  if (c.type === "valeur") {
+    table = `<table class="dm-valeurs"><tbody><tr>${cellule(0, 0)}</tr></tbody></table>`;
+  } else {
+    const tete = `<tr><th class="dm-coin">${ay ? esc(ay.unite || "Y") + " \\ " : ""}${esc((ax && ax.unite) || "X")}</th>`
+      + Array.from({ length: c.cols }, (_, k) => `<th>${x ? dmNombre(x[k], ax ? ax.decimales : 0) : k + 1}</th>`).join("") + "</tr>";
+    table = `<table class="dm-valeurs"><thead>${tete}</thead><tbody>` + z.map((ligne, r) =>
+      `<tr><th>${c.type === "carte" ? (y ? dmNombre(y[r], ay ? ay.decimales : 0) : r + 1) : esc(c.unite || "valeur")}</th>${ligne.map((_, k) => cellule(r, k)).join("")}</tr>`).join("") + "</tbody></table>";
+  }
+  const differentes = v.z_cible ? v.z.reduce((s, ligne, r) => s + ligne.filter((n, k) => v.z_cible[r][k] !== n).length, 0) : 0;
+  const axe = (nom, a) => a ? `<div>Axe ${nom}${a.nom ? " (" + esc(a.nom) + ")" : ""} : ${a.fixe ? "valeurs fixes du projet" : `Damos ${dmHex(a.adresse_damos)}`
+    + (DM.cible ? ` → fichier <b>${dmHex(a.adresse)}</b>` + (a.statut && a.statut !== "identique" ? ` <span class="badge ${DM_STATUTS[a.statut][0]}">${DM_STATUTS[a.statut][1]}</span>` : "") : "")}${a.unite ? " · " + esc(a.unite) : ""}${a.facteur !== 1 ? " · facteur " + a.facteur : ""}</div>` : "";
+  const st = DM_STATUTS[c.statut];
+  $("#dm_detail").innerHTML = `
+    <h3 class="dm-titre">${esc(c.nom)}</h3>
+    <div class="dm-desc">${esc(c.desc)}${c.dossier ? ` <span class="muted small">· ${esc(c.dossier)}</span>` : ""}</div>
+    ${DM.cible ? `<div class="dm-statut">${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""} ${DM_EXPLICATIONS[c.statut] || ""}
+      ${c.adresse != null && c.statut !== "identique" ? `<span class="muted small">Confiance ${c.confiance} / 100.</span>` : ""}</div>` : ""}
+    <div class="dm-faits">
+      <div>${c.type === "carte" ? `Carte ${c.cols} × ${c.rows}` : c.type === "courbe" ? `Courbe de ${c.cols} points` : "Valeur seule"} · cellules de ${c.taille * 8} bits ${c.signe ? "signées" : "non signées"}, ${c.gros_boutiste ? "gros" : "petit"}-boutiste
+        · ${c.unite ? esc(c.unite) + " · " : ""}facteur ${c.facteur}${c.decalage ? " · décalage " + c.decalage : ""}</div>
+      <div>Données : Damos ${dmHex(c.adresse_damos)}${DM.cible ? ` → fichier <b class="dm-adresse">${dmHex(c.adresse)}</b>` : ""}
+        ${c.adresse != null ? `<button type="button" class="ghost sm" id="dm_copie_adr" title="Copier l'adresse dans le fichier">Copier</button>` : ""}</div>
+      ${axe("X", ax)}${axe("Y", ay)}
+    </div>
+    <div class="patch-row dm-vues">
+      ${v.z_cible ? `<button type="button" class="${DM.vue === "fichier" ? "" : "ghost"} sm" data-vue="fichier">Valeurs du fichier</button>
+        <button type="button" class="${DM.vue === "damos" ? "" : "ghost"} sm" data-vue="damos">Valeurs du Damos</button>
+        <button type="button" class="${DM.vue === "ecart" ? "" : "ghost"} sm" data-vue="ecart" ${differentes ? "" : "disabled"}>Écart (${differentes} cellule${differentes > 1 ? "s" : ""})</button>` : ""}
+      <button type="button" class="ghost sm" id="dm_copie_tab">Copier le tableau</button>
+      <span id="dm_copie_out" class="muted small"></span>
+    </div>
+    <div class="dm-valeurs-wrap">${table}</div>`;
+}
+
+function dmCopier(texte, message) {
+  const fin = () => { $("#dm_copie_out").textContent = message; setTimeout(() => { if ($("#dm_copie_out")) $("#dm_copie_out").textContent = ""; }, 2500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(texte).then(fin, () => { $("#dm_copie_out").textContent = "Copie refusée par le navigateur."; });
+  else $("#dm_copie_out").textContent = "Copie indisponible dans ce navigateur.";
+}
+
+if ($("#dm_sel")) {
+  $("#dm_sel").onchange = dmChoisir;
+  $("#dm_q").oninput = dmFiltrer;
+  for (const id of ["dm_type", "dm_statut", "dm_dossier"]) $("#" + id).onchange = dmFiltrer;
+  $("#dm_liste").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (tr) dmOuvrir(+tr.dataset.i); });
+  $("#dm_enligne").onchange = async e => {
+    try { await postJSON("/damos/reglage", { en_ligne: e.target.checked }); DM.charge = false; loadDamos(); }
+    catch (err) { e.target.checked = !e.target.checked; $("#dm_out").textContent = err.message; }
+  };
+  $("#dm_import").onclick = async () => {
+    const f = $("#dm_ols").files[0];
+    if (!f) { $("#dm_out").textContent = "Choisis un projet .ols."; return; }
+    const fd = new FormData(); fd.append("fichier", f);
+    $("#dm_out").textContent = "Lecture du projet… (quelques secondes pour un gros Damos)"; $("#dm_import").disabled = true;
+    try {
+      const m = await dmJSON("/damos/importer", { method: "POST", body: fd });
+      $("#dm_ols").value = ""; DM.charge = false;
+      await loadDamos(m.id);
+      $("#dm_out").innerHTML = `<span class="badge ok">importé</span> ${esc(m.titre)}`;
+    } catch (e) { $("#dm_out").textContent = e.message; }
+    $("#dm_import").disabled = false;
+  };
+  $("#dm_suppr").onclick = async () => {
+    const m = DM.liste.find(x => x.id === DM.id);
+    if (!m || !confirm(`Supprimer le Damos « ${m.titre} » de la bibliothèque ?\nLe projet .ols d'origine reste chez toi : tu pourras le réimporter.`)) return;
+    try { await postJSON(`/damos/${DM.id}/supprimer`, {}); DM.charge = false; DM.id = ""; loadDamos(); }
+    catch (e) { $("#dm_out").textContent = e.message; }
+  };
+  $("#dm_analyser").onclick = async () => {
+    const f = $("#dm_fichier").files[0];
+    if (!f) { $("#dm_out").textContent = "Choisis le fichier à modifier."; return; }
+    const fd = new FormData(); fd.append("fichier", f);
+    $("#dm_out").textContent = "Recherche des cartes… (de quelques secondes à une minute)"; $("#dm_analyser").disabled = true;
+    try {
+      const d = await dmJSON(`/damos/${DM.id}/analyser`, { method: "POST", body: fd });
+      DM.cible = d.cible; DM.carte = null; $("#dm_detail").innerHTML = ""; $("#dm_out").textContent = "";
+      $("#dm_seul").classList.remove("hidden");
+      dmAfficher(d);
+    } catch (e) { $("#dm_out").textContent = e.message; }
+    $("#dm_analyser").disabled = false;
+  };
+  $("#dm_seul").onclick = () => { $("#dm_fichier").value = ""; dmChoisir(); };
+  $("#dm_detail").addEventListener("click", e => {
+    if (e.target.dataset.vue) { DM.vue = e.target.dataset.vue; dmDetail(); }
+    if (e.target.id === "dm_copie_adr") dmCopier(dmHex(DM.detail.adresse), "Adresse copiée.");
+    if (e.target.id === "dm_copie_tab") {
+      const lignes = [...document.querySelectorAll("#dm_detail .dm-valeurs tr")].map(tr => [...tr.children].map(td => td.textContent.trim()).join("\t"));
+      dmCopier(lignes.join("\n"), "Tableau copié (à coller dans un tableur).");
+    }
   });
 }
 

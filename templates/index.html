@@ -18,6 +18,7 @@
       <button class="tab" data-view="solutions">Solutions</button>
       <button class="tab" data-view="import">Importer</button>
       <button class="tab" data-view="viz">Cartes 2D</button>
+      <button class="tab" data-view="damos" title="Projets WinOLS (.ols) : retrouver leurs cartes dans le fichier à modifier">Damos</button>
       <button class="tab" data-view="patch">Auto-patch</button>
       <button class="tab" data-view="batch">Traitement par lot</button>
       <button class="tab" data-view="dash">Tableau de bord</button>
@@ -646,6 +647,58 @@
   </main>
 
   <!-- ===== Vue Inspecteur ===== -->
+  <!-- ===== Vue Damos : projets WinOLS (.ols) et recherche de leurs cartes dans un fichier ===== -->
+  <main id="view-damos" class="hidden">
+    <div class="dm">
+      <p class="muted small">Importe un projet WinOLS <b>.ols</b> qui contient un Damos, puis dépose le fichier que tu veux modifier :
+        chaque carte du Damos est cherchée dans ton fichier, même si la version du logiciel est différente. Tu peux aussi parcourir
+        le Damos seul. Le fichier déposé est gardé 48 h, le temps de travailler ; le projet .ols lui-même n'est pas conservé.</p>
+      <div id="dm_reglage" class="dm-reglage hidden">
+        <label class="nc-check"><input type="checkbox" id="dm_enligne"> Autoriser les Damos sur ce site en ligne</label>
+        <span class="muted small">Désactivé de base : un Damos importé ici est gardé sur le serveur de l'hébergeur, plus seulement sur le PC de l'atelier.</span>
+      </div>
+      <div id="dm_interdit" class="dm-interdit hidden">Les Damos ne sont pas autorisés sur ce site en ligne. Un administrateur peut cocher la case ci-dessus,
+        ou tu peux utiliser cet onglet dans Carto Matcher sur le PC de l'atelier.</div>
+      <div id="dm_corps">
+        <div class="patch-row">
+          <label>Damos <select id="dm_sel"></select></label>
+          <button id="dm_suppr" class="ghost sm dm-admin" type="button">Supprimer ce Damos</button>
+          <label class="dm-admin">Importer un projet .ols <input type="file" id="dm_ols" accept=".ols"></label>
+          <button id="dm_import" class="dm-admin" type="button">Importer</button>
+        </div>
+        <div id="dm_meta" class="muted small"></div>
+        <div class="patch-row">
+          <label>Fichier à modifier <input type="file" id="dm_fichier"></label>
+          <button id="dm_analyser" type="button">Rechercher les cartes</button>
+          <button id="dm_seul" class="ghost sm hidden" type="button">Revenir au Damos seul</button>
+          <span id="dm_out" class="muted small"></span>
+        </div>
+        <div id="dm_bilan" class="dm-bilan"></div>
+        <div id="dm_filtres" class="patch-row dm-filtres hidden">
+          <input type="search" id="dm_q" placeholder="Chercher une carte : nom ou description, plusieurs mots possibles (ex : advance lambda)" autocomplete="off">
+          <label>Type <select id="dm_type">
+            <option value="cc">Cartes et courbes</option><option value="carte">Cartes</option><option value="courbe">Courbes</option>
+            <option value="valeur">Valeurs seules</option><option value="">Tout</option>
+          </select></label>
+          <label id="dm_statut_wrap">Résultat <select id="dm_statut">
+            <option value="">Tous</option><option value="trouve">Retrouvées</option><option value="identique">À l'identique</option>
+            <option value="modifiee">Valeurs différentes</option><option value="deduite">Position déduite</option>
+            <option value="introuvable">Introuvables</option>
+          </select></label>
+          <label>Dossier <select id="dm_dossier"></select></label>
+          <a id="dm_csv" class="btn ghost sm" href="#">Exporter la liste (CSV)</a>
+        </div>
+        <div class="dm-deux">
+          <div class="dm-gauche">
+            <div id="dm_count" class="muted small"></div>
+            <div id="dm_liste" class="dm-liste"></div>
+          </div>
+          <div id="dm_detail" class="dm-detail"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
   <main id="view-inspect" class="hidden">
     <div class="insp">
       <p class="muted small">Inspecte un fichier ECU : plateforme et identifiants détectés,

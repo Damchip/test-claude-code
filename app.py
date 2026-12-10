@@ -26,6 +26,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from matcher import ai, atelier, batch, import_complet, db, dossiers as dos, engine, extract, importer, maps as mapsmod, pack as packmod, patch as pmod
 import catalogue
 import comptes
+import damos_bib
 import demandes
 import equipe
 import factures
@@ -50,7 +51,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.71.0"
+APP_VERSION = "1.72.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -136,7 +137,7 @@ def _refuser_requetes_inter_sites():
 
 # Actions réservées aux administrateurs quand des comptes atelier existent
 ADMIN_ENDPOINTS = {"settings_set", "portal_config_set", "clients_supprimer", "clients_credits", "clients_facture",
-                   "clients_mdp",
+                   "clients_mdp", "damos_importer", "damos_supprimer", "damos_reglage",
                    "fs_reglages_set", "clients_smtp_set", "backups_restore", "backups_import",
                    "equipe_creer", "equipe_modifier", "equipe_securite", "fs_sauvegarde_externe", "fs_sms_test",
                    "maj_etat", "maj_verifier", "maj_installer", "maj_zip", "maj_revenir", "maj_reglages",
@@ -215,6 +216,7 @@ JOURNAL_ACTIONS = {
     "clients_statut": "Statut client", "clients_creer": "Compte client créé", "clients_inviter": "Invitation renvoyée", "clients_credits": "Crédits (ajustement)", "clients_facture": "Facture hors ligne",
     "clients_supprimer": "Suppression de compte (RGPD)", "clients_niveau": "Niveau client",
     "clients_mdp": "Mot de passe client modifié",
+    "damos_importer": "Damos importé", "damos_supprimer": "Damos supprimé", "damos_reglage": "Damos en ligne (réglage)",
     "fs_reglages_set": "Réglages fileservice", "clients_smtp_set": "Réglages e-mail",
     "equipe_creer": "Compte atelier créé", "equipe_modifier": "Compte atelier modifié",
     "passerelle_livrer": "Livraison (PC atelier)", "passerelle_statut": "Changement de statut (PC atelier)",
@@ -255,6 +257,10 @@ def _journaliser(resp):
                                              request.form.get("note")) if x)
         if ep == "clients_mdp":
             detail = (resp.get_json(silent=True) or {}).get("email") or ""
+        if ep in ("damos_importer", "damos_supprimer"):
+            cible = (resp.get_json(silent=True) or {}).get("titre") or ""
+        if ep == "damos_reglage":
+            detail = "autorisés" if (resp.get_json(silent=True) or {}).get("autorise") else "interdits"
         qui = g.tech["nom"] if getattr(g, "tech", None) else (f"PC · {g.passerelle['nom']}" if getattr(g, "passerelle", None) else "")
         equipe.noter(FS_DB, qui, JOURNAL_ACTIONS[ep], cible, detail)
     except Exception:
@@ -3083,6 +3089,117 @@ def maps_guess():
     rec.pop("x", None)
     rec.pop("y", None)
     return jsonify(rec)
+
+
+# --- Damos : projets WinOLS (.ols) et recherche de leurs cartes dans un fichier à modifier -------------
+def _damos_autorise():
+    """Sur un PC, toujours. En ligne, seulement si un administrateur l'a décidé : un Damos déposé ici est gardé
+    sur le serveur de l'hébergeur."""
+    return not PROD or bool(load_config().get("damos_en_ligne"))
+
+
+def _damos_refus():
+    return jsonify({"error": "Les Damos ne sont pas autorisés sur ce site en ligne : un administrateur peut "
+                             "l'activer dans l'onglet Damos."}), 403
+
+
+@app.route("/damos")
+def damos_liste():
+    if _damos_autorise() and os.path.isdir(os.path.join(DATA_DIR, "damos")):
+        damos_bib.purger_cibles(DATA_DIR)          # les fichiers déposés ne restent pas plus de 48 h
+    return jsonify({"damos": damos_bib.lister(DATA_DIR) if _damos_autorise() else [], "autorise": _damos_autorise(),
+                    "en_ligne": PROD, "colonnes": damos_bib.COLONNES})
+
+
+@app.route("/damos/reglage", methods=["POST"])
+def damos_reglage():
+    cfg = load_config()
+    cfg["damos_en_ligne"] = bool((request.json or {}).get("en_ligne"))
+    save_config(cfg)
+    return jsonify({"ok": True, "autorise": _damos_autorise()})
+
+
+@app.route("/damos/importer", methods=["POST"])
+def damos_importer():
+    if not _damos_autorise():
+        return _damos_refus()
+    f = request.files.get("fichier")
+    if not f:
+        return jsonify({"error": "Aucun fichier reçu."}), 400
+    try:
+        return jsonify({"ok": True} | damos_bib.importer(DATA_DIR, f.filename, f.read()))
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/supprimer", methods=["POST"])
+def damos_supprimer(ident):
+    try:
+        titre = damos_bib.fiche(DATA_DIR, ident)["titre"]
+        damos_bib.supprimer(DATA_DIR, ident)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    return jsonify({"ok": True, "titre": titre})
+
+
+def _damos_contexte(ident, sha):
+    """(projet, cible, résultats) — cible et résultats valent None quand aucun fichier à modifier n'est donné."""
+    if not _damos_autorise():
+        raise damos_bib.ErreurDamos("Les Damos ne sont pas autorisés sur ce site en ligne.")
+    if sha:
+        return damos_bib.analyser(DATA_DIR, ident, sha)
+    return damos_bib.charger(DATA_DIR, ident), None, None
+
+
+@app.route("/damos/<ident>/cartes")
+def damos_cartes(ident):
+    """Les cartes du Damos seul (sans fichier à modifier)."""
+    try:
+        projet, _, _ = _damos_contexte(ident, "")
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    return jsonify({"lignes": damos_bib.lignes(projet), "dossiers": damos_bib.dossiers_utilises(projet)})
+
+
+@app.route("/damos/<ident>/analyser", methods=["POST"])
+def damos_analyser(ident):
+    """Dépose le fichier à modifier et y cherche toutes les cartes du Damos."""
+    if not _damos_autorise():
+        return _damos_refus()
+    f = request.files.get("fichier")
+    if not f:
+        return jsonify({"error": "Choisis le fichier à modifier."}), 400
+    try:
+        sha = damos_bib.deposer_cible(DATA_DIR, f.read())
+        projet, cible, resultats = damos_bib.analyser(DATA_DIR, ident, sha)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+    from matcher import damos as recherche
+    return jsonify({"cible": {"sha": sha, "nom": os.path.basename(f.filename or "")[:200], "taille": len(cible),
+                              "meme_taille": len(cible) == len(projet["binaire"])},
+                    "bilan": recherche.bilan(resultats), "lignes": damos_bib.lignes(projet, resultats),
+                    "dossiers": damos_bib.dossiers_utilises(projet)})
+
+
+@app.route("/damos/<ident>/carte/<int:i>")
+def damos_carte(ident, i):
+    try:
+        projet, cible, resultats = _damos_contexte(ident, request.args.get("cible") or "")
+        return jsonify(damos_bib.detail(projet, i, cible, resultats))
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+
+
+@app.route("/damos/<ident>/export.csv")
+def damos_export(ident):
+    try:
+        projet, _, resultats = _damos_contexte(ident, request.args.get("cible") or "")
+        titre = damos_bib.fiche(DATA_DIR, ident)["titre"]
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    nom = re.sub(r"[^A-Za-z0-9._-]+", "_", titre).strip("_")[:80] or "damos"
+    return Response(damos_bib.export_csv(projet, resultats), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="cartes_{nom}.csv"'})
 
 
 @app.route("/maps/csv", methods=["POST"])

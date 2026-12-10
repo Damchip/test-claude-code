@@ -13,6 +13,7 @@ import time
 
 import comptes
 import mailer
+import damos_bib
 import mise_a_jour
 import passerelle
 import sante
@@ -90,6 +91,15 @@ def executer(app, base_url="", maintenant=None, journal=print, controleur=None):
             fait.append(f"{n} fichier(s) temporaire(s) effacé(s)")
     except Exception as e:
         journal(f"  ⚠ Nettoyage des fichiers temporaires impossible : {e}")
+
+    # fichiers déposés dans l'onglet Damos : gardés 48 h, pas plus
+    try:
+        if os.path.isdir(os.path.join(data_dir, "damos")):
+            n = damos_bib.purger_cibles(data_dir, now)
+            if n:
+                fait.append(f"{n} fichier(s) d'analyse Damos effacé(s)")
+    except Exception as e:
+        journal(f"  ⚠ Nettoyage des analyses Damos impossible : {e}")
 
     # l'adresse publique affiche-t-elle bien l'espace client ? (un sous-domaine mal réglé sert autre chose)
     public = (c.get("FS_PUBLIC_URL") or cfg.get("public_url") or "").strip().rstrip("/")

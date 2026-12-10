@@ -1,0 +1,293 @@
+"""Bibliothèque de Damos de l'atelier : projets WinOLS (.ols) importés, fichiers à modifier déposés pour analyse.
+
+Tout est rangé dans data/damos/ (jamais dans le dépôt du logiciel, jamais envoyé ailleurs) :
+
+    <id>.meta.json   ce qu'il faut pour la liste (véhicule, calculateur, nombre de cartes…)
+    <id>.json.gz     les cartes du projet
+    <id>.bin.gz      le binaire contenu dans le projet (sert de référence pour retrouver les cartes)
+    cibles/<sha>.bin               un fichier déposé pour analyse (effacé après 48 h)
+    cibles/<sha>.<id>.json.gz      le résultat de sa comparaison avec un Damos
+
+Le projet .ols lui-même n'est pas conservé.
+"""
+import datetime as dt
+import gzip
+import hashlib
+import json
+import os
+import re
+import time
+from collections import OrderedDict
+
+from matcher import damos, ols
+
+ID = re.compile(r"[0-9a-f]{16}")
+SHA = re.compile(r"[0-9a-f]{64}")
+CIBLE_MAX_AGE = 48 * 3600
+CIBLE_MAX = 64 * 1024 * 1024
+VERSION_RESULTAT = 1           # à changer quand la recherche change : les résultats gardés sont recalculés
+
+_projets = OrderedDict()       # id -> projet (un binaire de 8 Mo chacun : deux en mémoire au plus)
+_cibles = OrderedDict()        # sha -> octets
+
+
+class ErreurDamos(ValueError):
+    """Message à montrer tel quel."""
+
+
+def _dossier(data_dir, *suite):
+    d = os.path.join(data_dir, "damos", *suite)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _chemin(data_dir, ident, ext):
+    if not ID.fullmatch(ident or ""):
+        raise ErreurDamos("Damos introuvable.")
+    return os.path.join(_dossier(data_dir), ident + ext)
+
+
+def _ecrire(chemin, contenu):
+    tmp = chemin + ".tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(contenu)
+    os.replace(tmp, chemin)
+
+
+def _garder(cache, cle, valeur, maxi=2):
+    cache[cle] = valeur
+    cache.move_to_end(cle)
+    while len(cache) > maxi:
+        cache.popitem(last=False)
+    return valeur
+
+
+def titre(infos, fichier=""):
+    """« Alfa Romeo Giulia 2.0 GME — Marelli MM10JA — 52084189 », ou le nom du fichier si l'en-tête est vide."""
+    vehicule = " ".join(x for x in (infos.get("marque"), infos.get("modele"), infos.get("moteur")) if x)
+    ecu = " ".join(x for x in (infos.get("fabricant"), infos.get("calculateur")) if x)
+    return " — ".join(x for x in (vehicule, ecu, infos.get("logiciel")) if x) or os.path.splitext(fichier)[0] or "Damos"
+
+
+def importer(data_dir, fichier, contenu):
+    """Lit un projet .ols et le range dans la bibliothèque. Renvoie sa fiche. Lève ErreurDamos (message lisible)."""
+    try:
+        projet = ols.lire(contenu)
+    except ols.ErreurOls as e:
+        raise ErreurDamos(str(e))
+    ident = hashlib.sha256(contenu).hexdigest()[:16]
+    par_type = {"carte": 0, "courbe": 0, "valeur": 0}
+    for c in projet["cartes"]:
+        par_type[c["type"]] += 1
+    meta = {"id": ident, "fichier": os.path.basename(fichier or "")[:200], "titre": titre(projet["infos"], fichier or ""),
+            "infos": projet["infos"], "cartes": par_type, "hors_binaire": projet["hors_binaire"],
+            "taille_binaire": len(projet["binaire"]), "sha_binaire": hashlib.sha256(projet["binaire"]).hexdigest(),
+            "gros_boutiste": projet["gros_boutiste"], "importe_le": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}"}
+    corps = {"cartes": projet["cartes"], "dossiers": {str(k): v for k, v in projet["dossiers"].items()},
+             "gros_boutiste": projet["gros_boutiste"], "infos": projet["infos"]}
+    _ecrire(_chemin(data_dir, ident, ".bin.gz"), gzip.compress(projet["binaire"], 6))
+    _ecrire(_chemin(data_dir, ident, ".json.gz"), gzip.compress(json.dumps(corps, ensure_ascii=False).encode("utf-8"), 6))
+    _ecrire(_chemin(data_dir, ident, ".meta.json"), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
+    _projets.pop(ident, None)
+    return meta
+
+
+def lister(data_dir):
+    out = []
+    d = _dossier(data_dir)
+    for f in os.listdir(d):
+        if f.endswith(".meta.json") and ID.fullmatch(f[:16]):
+            try:
+                with open(os.path.join(d, f), encoding="utf-8") as fh:
+                    out.append(json.load(fh))
+            except (OSError, ValueError):
+                pass
+    return sorted(out, key=lambda m: m.get("titre", "").lower())
+
+
+def fiche(data_dir, ident):
+    try:
+        with open(_chemin(data_dir, ident, ".meta.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        raise ErreurDamos("Damos introuvable.")
+
+
+def charger(data_dir, ident):
+    """Le projet tel que matcher.damos l'attend : {cartes, binaire, gros_boutiste, dossiers, infos}."""
+    if ident in _projets:
+        _projets.move_to_end(ident)
+        return _projets[ident]
+    try:
+        with gzip.open(_chemin(data_dir, ident, ".json.gz"), "rb") as fh:
+            projet = json.loads(fh.read().decode("utf-8"))
+        with gzip.open(_chemin(data_dir, ident, ".bin.gz"), "rb") as fh:
+            projet["binaire"] = fh.read()
+    except (OSError, ValueError, EOFError):
+        raise ErreurDamos("Damos introuvable.")
+    projet["dossiers"] = {int(k): v for k, v in projet.get("dossiers", {}).items()}
+    return _garder(_projets, ident, projet)
+
+
+def supprimer(data_dir, ident):
+    fiche(data_dir, ident)
+    for ext in (".meta.json", ".json.gz", ".bin.gz"):
+        try:
+            os.remove(_chemin(data_dir, ident, ext))
+        except OSError:
+            pass
+    cibles = _dossier(data_dir, "cibles")
+    for f in os.listdir(cibles):
+        if f.endswith(f".{ident}.json.gz"):
+            try:
+                os.remove(os.path.join(cibles, f))
+            except OSError:
+                pass
+    _projets.pop(ident, None)
+
+
+# --- fichiers à modifier ---------------------------------------------------------------------------
+
+def purger_cibles(data_dir, maintenant=None):
+    """Efface les fichiers déposés depuis plus de 48 h (et leurs résultats). Renvoie le nombre de fichiers effacés."""
+    now = maintenant or time.time()
+    d, n = _dossier(data_dir, "cibles"), 0
+    for f in os.listdir(d):
+        p = os.path.join(d, f)
+        try:
+            if os.path.isfile(p) and os.path.getmtime(p) < now - CIBLE_MAX_AGE:
+                os.remove(p)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def deposer_cible(data_dir, contenu):
+    """Garde le fichier à modifier le temps de l'analyse. Renvoie son empreinte (sha256)."""
+    if not contenu:
+        raise ErreurDamos("Fichier vide.")
+    if len(contenu) > CIBLE_MAX:
+        raise ErreurDamos("Fichier trop gros (64 Mo au plus).")
+    purger_cibles(data_dir)
+    sha = hashlib.sha256(contenu).hexdigest()
+    _ecrire(os.path.join(_dossier(data_dir, "cibles"), sha + ".bin"), contenu)
+    _garder(_cibles, sha, contenu)
+    return sha
+
+
+def lire_cible(data_dir, sha):
+    if not SHA.fullmatch(sha or ""):
+        raise ErreurDamos("Fichier à modifier introuvable : dépose-le de nouveau.")
+    if sha in _cibles:
+        _cibles.move_to_end(sha)
+        return _cibles[sha]
+    try:
+        with open(os.path.join(_dossier(data_dir, "cibles"), sha + ".bin"), "rb") as fh:
+            return _garder(_cibles, sha, fh.read())
+    except OSError:
+        raise ErreurDamos("Fichier à modifier introuvable (gardé 48 h) : dépose-le de nouveau.")
+
+
+def analyser(data_dir, ident, sha):
+    """Cherche les cartes du Damos dans le fichier déposé. Renvoie (projet, cible, résultats) ; le résultat est gardé."""
+    projet, cible = charger(data_dir, ident), lire_cible(data_dir, sha)
+    chemin = os.path.join(_dossier(data_dir, "cibles"), f"{sha}.{ident}.json.gz")
+    try:
+        with gzip.open(chemin, "rb") as fh:
+            garde = json.loads(fh.read().decode("utf-8"))
+        if garde.get("version") == VERSION_RESULTAT and len(garde["resultats"]) == len(projet["cartes"]):
+            return projet, cible, garde["resultats"]
+    except (OSError, ValueError, EOFError, KeyError):
+        pass
+    resultats = damos.retrouver(projet, cible)
+    _ecrire(chemin, gzip.compress(json.dumps({"version": VERSION_RESULTAT, "resultats": resultats}).encode("utf-8"), 6))
+    return projet, cible, resultats
+
+
+# --- ce que l'interface affiche --------------------------------------------------------------------
+
+COLONNES = ("i", "nom", "desc", "type", "cols", "rows", "unite", "dossier", "adresse_damos", "adresse", "statut",
+            "confiance", "modifiee", "axes")
+
+
+def lignes(projet, resultats=None):
+    """Une ligne par carte, dans l'ordre de COLONNES. Sans résultats : le Damos seul (pas de fichier à modifier).
+
+    axes : « ok », « partiel » (un axe au moins non retrouvé) ou « » (pas d'axe dans le binaire)."""
+    out = []
+    for i, c in enumerate(projet["cartes"]):
+        r = resultats[i] if resultats else None
+        axes = ""
+        if r:
+            etats = [r[k]["statut"] for k in ("x", "y") if k in r]
+            if etats:
+                axes = "partiel" if damos.INTROUVABLE in etats else "ok"
+        out.append([i, c["nom"], c["desc"], c["type"], c["cols"], c["rows"], c["unite"], c["dossier"], c["adresse"],
+                    r["adresse"] if r else None, r["statut"] if r else "", r["confiance"] if r else 0,
+                    bool(r and r["modifiee"]), axes])
+    return out
+
+
+def dossiers_utilises(projet):
+    """Dossiers du projet qui contiennent au moins une carte : [(identifiant, nom, nombre)], par nom."""
+    n = {}
+    for c in projet["cartes"]:
+        n[c["dossier"]] = n.get(c["dossier"], 0) + 1
+    noms = projet.get("dossiers", {})
+    return sorted(((k, noms.get(k, f"dossier {k}"), v) for k, v in n.items()), key=lambda x: x[1].lower())
+
+
+def detail(projet, i, cible=None, resultats=None):
+    """Tout ce qu'il faut pour afficher une carte : définition, valeurs du Damos et du fichier, adresses."""
+    cartes = projet["cartes"]
+    if not 0 <= i < len(cartes):
+        raise ErreurDamos("Carte introuvable.")
+    c = cartes[i]
+    r = resultats[i] if resultats else None
+    if c["cols"] * c["rows"] > 20000:
+        raise ErreurDamos("Carte trop grande pour être affichée ici.")
+    v = damos.valeurs_carte(projet, c, cible, r)
+    axes = {}
+    for k in ("x", "y"):
+        if k in c:
+            a = c[k]
+            axes[k] = {"unite": a["unite"], "nom": a["nom"], "decimales": a["decimales"], "facteur": a["facteur"],
+                       "decalage": a["decalage"], "fixe": "valeurs" in a, "adresse_damos": a.get("adresse"),
+                       "adresse": (r.get(k) or {}).get("adresse") if r else None,
+                       "statut": (r.get(k) or {}).get("statut", "") if r else ""}
+    return {"i": i, "nom": c["nom"], "desc": c["desc"], "type": c["type"], "cols": c["cols"], "rows": c["rows"],
+            "taille": c["taille"], "signe": c["signe"], "unite": c["unite"], "facteur": c["facteur"],
+            "decalage": c["decalage"], "decimales": c["decimales"], "adresse_damos": c["adresse"],
+            "dossier": projet.get("dossiers", {}).get(c["dossier"], ""),
+            "adresse": r["adresse"] if r else None, "statut": r["statut"] if r else "",
+            "confiance": r["confiance"] if r else 0, "modifiee": bool(r and r["modifiee"]),
+            "axes": axes, "valeurs": v, "gros_boutiste": projet["gros_boutiste"]}
+
+
+def export_csv(projet, resultats=None, sep=";"):
+    """La liste des cartes avec leurs adresses, pour un tableur (UTF-8 avec BOM, séparateur « ; »)."""
+    def hexa(v):
+        return "" if v is None else f"0x{v:X}"
+
+    def propre(t):
+        t = str(t).replace("\r", " ").replace("\n", " ")
+        if t[:1] in ("=", "+", "-", "@"):         # jamais de formule dans un tableur
+            t = "'" + t
+        return '"' + t.replace('"', '""') + '"' if sep in t or '"' in t else t
+
+    tete = ["nom", "description", "type", "colonnes", "lignes", "octets par cellule", "signé", "unité", "facteur",
+            "décalage", "adresse Damos", "adresse fichier", "statut", "confiance", "valeurs différentes",
+            "axe X Damos", "axe X fichier", "axe Y Damos", "axe Y fichier"]
+    out = [sep.join(tete)]
+    for i, c in enumerate(projet["cartes"]):
+        r = resultats[i] if resultats else {}
+        ligne = [c["nom"], c["desc"], c["type"], c["cols"], c["rows"], c["taille"], "oui" if c["signe"] else "non",
+                 c["unite"], f"{c['facteur']:g}", f"{c['decalage']:g}", hexa(c["adresse"]), hexa(r.get("adresse")),
+                 damos.LIBELLES.get(r.get("statut"), ""), r.get("confiance", "") if r else "",
+                 ("oui" if r.get("modifiee") else "non") if r and r.get("adresse") is not None else ""]
+        for k in ("x", "y"):
+            a = c.get(k) or {}
+            ligne += [hexa(a.get("adresse")), hexa((r.get(k) or {}).get("adresse"))]
+        out.append(sep.join(propre(x) for x in ligne))
+    return "﻿" + "\r\n".join(out) + "\r\n"

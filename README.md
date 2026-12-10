@@ -365,6 +365,42 @@ La détection est volontairement stricte (axes quasi linéaires, table plus liss
 que du bruit). Une carte 4×4 isolée dans du padding ne sort pas.
 
 
+## Onglet Damos
+
+Lit un **projet WinOLS (.ols) qui contient un Damos** et retrouve ses cartes dans **le fichier que tu veux modifier**,
+même si la version du logiciel est différente : là où Cartes 2D devine des tables sans nom, ici chaque carte arrive avec
+son nom, sa description, ses axes, son unité et son facteur.
+
+1. **Importer un projet .ols** (administrateur) : le projet est lu une fois — cartes, courbes, valeurs seules, axes,
+   binaire d'origine — et rangé dans `data/damos/`. Le fichier .ols lui-même n'est pas gardé. Les variables de mesure
+   (hors du binaire) sont ignorées.
+2. **Parcourir le Damos seul**, ou déposer le **fichier à modifier** puis *Rechercher les cartes*.
+3. **Chercher** par nom ou description (plusieurs mots), filtrer par type, par résultat, par dossier du projet.
+4. Cliquer une carte : adresses dans le Damos et **dans ton fichier**, axes, valeurs réelles. Trois vues : valeurs du
+   fichier, valeurs du Damos, écart. *Copier le tableau* le colle dans un tableur ; *Exporter la liste (CSV)* donne
+   toutes les cartes avec leurs adresses.
+
+Chaque carte reçoit un résultat :
+
+| Résultat | Ce que ça veut dire |
+|---|---|
+| **identique** | mêmes octets que dans le Damos, à l'adresse indiquée |
+| **valeurs différentes** | la carte est à sa place dans son bloc (son entourage est reconnu), ses valeurs ont changé |
+| **position déduite** | serrée entre deux voisines retrouvées, sans preuve dans ses propres valeurs : **à vérifier** |
+| **introuvable** | rien ne permet de la situer : seules les valeurs du Damos sont montrées |
+
+Comment c'est trouvé : d'une version à l'autre la calibration est déplacée par blocs ; chaque élément est donc cherché
+avec les octets qui l'entourent, d'abord au décalage de ses voisins, sinon dans tout le fichier (une seule occurrence
+fait foi). Deux éléments ne peuvent pas tomber au même endroit, une table présente en double dans le Damos ne sert
+jamais de repère, et un axe retrouvé doit rester croissant. Mieux vaut « introuvable » qu'une adresse fausse.
+
+À savoir :
+- Le format .ols n'est pas documenté. La lecture a été établie sur des projets **OLS 5.0** ; un projet d'une autre
+  version qui ne suit pas la même structure est refusé avec un message, jamais lu de travers.
+- L'onglet **situe** les cartes, il ne modifie pas le fichier.
+- Le fichier déposé est gardé **48 h** puis effacé. **En ligne, l'onglet est désactivé de base** : un administrateur
+  l'active par la case *Autoriser les Damos sur ce site en ligne* (les Damos sont alors gardés chez l'hébergeur).
+
 ## Onglet Auto-patch
 
 Applique automatiquement les modifications d'une solution de la base (le delta
