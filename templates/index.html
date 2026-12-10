@@ -650,9 +650,10 @@
   <!-- ===== Vue Damos : projets WinOLS (.ols) et recherche de leurs cartes dans un fichier ===== -->
   <main id="view-damos" class="hidden">
     <div class="dm">
-      <p class="muted small">Importe un projet WinOLS <b>.ols</b> qui contient un Damos, puis dépose le fichier que tu veux modifier :
-        chaque carte du Damos est cherchée dans ton fichier, même si la version du logiciel est différente. Tu peux aussi parcourir
-        le Damos seul. Le fichier déposé est gardé 48 h, le temps de travailler ; le projet .ols lui-même n'est pas conservé.</p>
+      <p class="muted small">Importe un Damos — un projet WinOLS <b>.ols</b>, ou une description <b>.a2l</b> avec son fichier de mémoire
+        (<b>.hex</b>, <b>.s19</b> ou <b>.bin</b>, à choisir en même temps) — puis dépose le fichier que tu veux modifier : chaque carte du
+        Damos est cherchée dans ton fichier, même si la version du logiciel est différente. Tu peux aussi parcourir le Damos seul.
+        Le fichier déposé est gardé 48 h, le temps de travailler ; le projet .ols et la description .a2l ne sont pas conservés.</p>
       <div id="dm_reglage" class="dm-reglage hidden">
         <label class="nc-check"><input type="checkbox" id="dm_enligne"> Autoriser les Damos sur ce site en ligne</label>
         <span class="muted small">Désactivé de base : un Damos importé ici est gardé sur le serveur de l'hébergeur, plus seulement sur le PC de l'atelier.</span>
@@ -663,12 +664,12 @@
         <div class="patch-row">
           <label>Damos <select id="dm_sel"></select></label>
           <button id="dm_suppr" class="ghost sm dm-admin" type="button">Supprimer ce Damos</button>
-          <label class="dm-admin">Importer un projet .ols <input type="file" id="dm_ols" accept=".ols"></label>
+          <label class="dm-admin">Importer un Damos (.ols, ou .a2l + sa mémoire) <input type="file" id="dm_ols" multiple accept=".ols,.a2l,.hex,.s19,.s28,.s37,.mot,.srec,.bin,.ori,.mod"></label>
           <button id="dm_import" class="dm-admin" type="button">Importer</button>
         </div>
         <div id="dm_meta" class="muted small"></div>
         <div class="patch-row">
-          <label>Fichier à modifier <input type="file" id="dm_fichier"></label>
+          <label>Fichier à modifier (.bin, .hex, .s19…) <input type="file" id="dm_fichier"></label>
           <button id="dm_analyser" type="button">Rechercher les cartes</button>
           <button id="dm_seul" class="ghost sm hidden" type="button">Revenir au Damos seul</button>
           <span id="dm_out" class="muted small"></span>

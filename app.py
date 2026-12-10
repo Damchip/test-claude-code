@@ -51,7 +51,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.72.4"
+APP_VERSION = "1.73.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3123,11 +3123,16 @@ def damos_reglage():
 def damos_importer():
     if not _damos_autorise():
         return _damos_refus()
-    f = request.files.get("fichier")
-    if not f:
+    fichiers = [(f.filename or "", f.read()) for f in request.files.getlist("fichier")][:3]
+    if not fichiers:
         return jsonify({"error": "Aucun fichier reçu."}), 400
+    if len(fichiers) > 2:
+        return jsonify({"error": "Choisis un projet .ols seul, ou une description .a2l avec son fichier de mémoire."}), 400
+    from matcher import a2l as lecteur_a2l
+    fichiers.sort(key=lambda x: not lecteur_a2l.est_a2l(x[1][:65536]))          # la description A2L d'abord
+    (nom, contenu), mem = fichiers[0], (fichiers[1] if len(fichiers) > 1 else ("", None))
     try:
-        return jsonify({"ok": True} | damos_bib.importer(DATA_DIR, f.filename, f.read()))
+        return jsonify({"ok": True} | damos_bib.importer(DATA_DIR, nom, contenu, mem[1], mem[0]))
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
 
@@ -3169,7 +3174,7 @@ def damos_cartes(ident):
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 404
     return _damos_json({"lignes": damos_bib.lignes(projet), "dossiers": damos_bib.dossiers_utilises(projet),
-                        "base": projet["base"], "taille_binaire": len(projet["binaire"])})
+                        "base": projet["base"], "taille_binaire": len(projet["binaire"]), "source": projet["source"]})
 
 
 @app.route("/damos/<ident>/analyser", methods=["POST"])
@@ -3187,7 +3192,10 @@ def damos_analyser(ident):
         return jsonify({"error": str(e)}), 400
     from matcher import damos as recherche
     return _damos_json({"cible": {"sha": sha, "nom": os.path.basename(f.filename or "")[:200], "taille": len(cible),
-                                  "meme_taille": len(cible) == len(projet["binaire"])},
+                                  "meme_taille": len(cible) == len(projet["binaire"]),
+                                  "base": damos_bib.base_cible(DATA_DIR, projet, sha),
+                                  "forme": damos_bib.info_cible(DATA_DIR, sha).get("forme", "bin")},
+                        "source": projet["source"],
                         "bilan": recherche.bilan(resultats), "lignes": damos_bib.lignes(projet, resultats),
                         "dossiers": damos_bib.dossiers_utilises(projet),
                         "base": projet["base"], "taille_binaire": len(projet["binaire"])})
@@ -3196,8 +3204,11 @@ def damos_analyser(ident):
 @app.route("/damos/<ident>/carte/<int:i>")
 def damos_carte(ident, i):
     try:
-        projet, cible, resultats = _damos_contexte(ident, request.args.get("cible") or "")
-        return jsonify(damos_bib.detail(projet, i, cible, resultats))
+        sha = request.args.get("cible") or ""
+        projet, cible, resultats = _damos_contexte(ident, sha)
+        fiche = damos_bib.detail(projet, i, cible, resultats)
+        fiche["base_cible"] = damos_bib.base_cible(DATA_DIR, projet, sha) if sha else 0
+        return jsonify(fiche)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 404
 

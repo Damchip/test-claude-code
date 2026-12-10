@@ -3,6 +3,24 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.73.0
+**Onglet Damos : import d'une description A2L avec sa mémoire, et recherche durcie pour les valeurs seules**
+- **Damos au format A2L** : choisis ensemble le fichier `.a2l` et sa mémoire (`.hex`, S-Record `.s19`… ou `.bin`).
+  Valeurs, courbes, cartes et blocs de valeurs ; axes communs, rangés avec la carte ou calculés ; conversions
+  linéaires ; masques de bits ; nombres à virgule ; cartes rangées par lignes ou par colonnes ; dossiers = fonctions du
+  logiciel. Ce qui n'est pas repris (textes, pointeurs, 64 bits, conversions non linéaires) est compté et affiché.
+- Avec un `.bin`, l'adresse de son premier octet est déduite (0, ou le début d'une zone de mémoire de l'A2L). Une
+  mémoire où les axes des cartes ne se lisent pas est **refusée** : ce n'est pas le fichier du même logiciel.
+- **Fichier à modifier en `.hex` ou S-Record** accepté : il est mis à plat et ses adresses sont celles du calculateur.
+- Damos A2L : les adresses affichées et cherchées sont celles du calculateur.
+- **Valeurs seules** : elles pouvaient être données « identique » à une mauvaise adresse au bord d'un bloc déplacé
+  (l'octet qui suit le bloc voisin leur ressemble une fois sur deux) ou sur un sosie dans un tableau de structures.
+  Elles ne sont plus affirmées que si le fichier est identique au Damos des deux côtés jusqu'à du contenu
+  reconnaissable, et si cet entourage est unique dans le voisinage ; sinon « position déduite » (à vérifier) ou
+  introuvable. Une valeur dans une zone vide d'un bloc resté identique est maintenant retrouvée.
+- Les analyses gardées sont refaites avec ces règles au prochain dépôt du fichier.
+- Recherche bornée sur les très gros Damos (50 000 cartes).
+
 ## v1.72.4
 **Onglet Damos : les projets WinOLS au format 503 s'importent (Bosch EDC17…)**
 - Un projet récent répondait « format non reconnu » : WinOLS y écrit des enregistrements plus longs, précédés d'un

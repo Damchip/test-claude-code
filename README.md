@@ -367,11 +367,18 @@ que du bruit). Une carte 4×4 isolée dans du padding ne sort pas.
 
 ## Onglet Damos
 
-Lit un **projet WinOLS (.ols) qui contient un Damos** et retrouve ses cartes dans **le fichier que tu veux modifier**,
+Lit un **Damos** — un projet WinOLS (.ols), ou une description **A2L** avec son fichier de mémoire — et retrouve ses
+cartes dans **le fichier que tu veux modifier**,
 même si la version du logiciel est différente : là où Cartes 2D devine des tables sans nom, ici chaque carte arrive avec
 son nom, sa description, ses axes, son unité et son facteur.
 
-1. **Importer un projet .ols** (administrateur) : le projet est lu une fois — cartes, courbes, valeurs seules, axes,
+1. **Importer un Damos** (administrateur). Deux formes :
+   - un **projet .ols** : choisis le fichier seul ;
+   - une description **.a2l** : choisis **en même temps** le fichier de mémoire qui va avec — `.hex`, `.s19` (ou autre
+     S-Record) ou `.bin`. L'A2L donne les noms, adresses et conversions, la mémoire donne les valeurs. Si les axes des
+     cartes ne se lisent pas dans la mémoire donnée, l'import est refusé : ce n'est pas le fichier du même logiciel.
+
+   Pour un projet .ols : le projet est lu une fois — cartes, courbes, valeurs seules, axes,
    binaire d'origine — et rangé dans `data/damos/`. Le fichier .ols lui-même n'est pas gardé. Les variables de mesure
    (hors du binaire) sont ignorées.
 2. **Parcourir le Damos seul**, ou déposer le **fichier à modifier** puis *Rechercher les cartes*.
@@ -390,7 +397,7 @@ Chaque carte reçoit un résultat :
 |---|---|
 | **identique** | mêmes octets que dans le Damos, à l'adresse indiquée |
 | **valeurs différentes** | la carte est à sa place dans son bloc (son entourage est reconnu), ses valeurs ont changé |
-| **position déduite** | serrée entre deux voisines retrouvées, sans preuve dans ses propres valeurs : **à vérifier** |
+| **position déduite** | plausible mais pas prouvée — serrée entre deux voisines retrouvées, ou valeur seule au bord d'un bloc déplacé : **à vérifier** |
 | **introuvable** | rien ne permet de la situer : seules les valeurs du Damos sont montrées |
 
 Comment c'est trouvé : d'une version à l'autre la calibration est déplacée par blocs ; chaque élément est donc cherché
@@ -398,8 +405,18 @@ avec les octets qui l'entourent, d'abord au décalage de ses voisins, sinon dans
 fait foi). Deux éléments ne peuvent pas tomber au même endroit, une table présente en double dans le Damos ne sert
 jamais de repère, et un axe retrouvé doit rester croissant. Mieux vaut « introuvable » qu'une adresse fausse.
 
+Une **valeur seule** (1 à 4 octets) ne prouve rien par elle-même : elle n'est donnée « identique » que si, des deux
+côtés, le fichier reste identique au Damos jusqu'à du contenu reconnaissable, et si cet entourage ne se retrouve pas
+tel quel un peu plus loin (tableaux de structures identiques). Sinon elle est « position déduite » — à vérifier —
+ou introuvable.
+
 À savoir :
-- **Adresses** : l'outil donne la position dans le fichier (`0x7362F0`). WinOLS y ajoute l'adresse de base de la
+- **Damos A2L** : les adresses affichées sont celles du calculateur, comme dans l'A2L. Le fichier à modifier peut
+  être un `.hex` ou un S-Record (ses adresses sont alors connues) ou un `.bin` (position dans le fichier). Sont repris :
+  valeurs, courbes, cartes et blocs de valeurs ; axes communs, rangés avec la carte ou calculés ; conversions
+  linéaires ; masques de bits ; nombres à virgule 32 bits ; cartes rangées par lignes ou par colonnes. Ne sont pas
+  repris, et sont comptés sous le nom du Damos : textes (ASCII), pointeurs, entiers 64 bits, conversions non linéaires.
+- **Adresses** (projet WinOLS) : l'outil donne la position dans le fichier (`0x7362F0`). WinOLS y ajoute l'adresse de base de la
   mémoire (`F362F0` pour une base `0x800000`) : la case *Adresses comme dans WinOLS* affiche la liste ainsi, et la
   fiche d'une carte donne toujours les deux. Un Damos importé avant la 1.72.1 doit être réimporté pour cela.
 - Une carte rangée dans plusieurs dossiers du projet n'apparaît qu'une fois (ses dossiers sont listés sur sa fiche).

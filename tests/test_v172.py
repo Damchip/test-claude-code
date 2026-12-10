@@ -157,7 +157,10 @@ class RechercheTests(unittest.TestCase):
         r = damos.retrouver(self.p, cible)
         self.assertEqual(self._verifier(r, lambda a: a + fab.decalage_de(self.blocs, dec, a)), len(self.cartes))
         self.assertEqual(damos.bilan(r)["introuvable"], 0)
-        self.assertGreaterEqual(damos.bilan(r)["identique"], 0.95 * len(self.cartes))
+        self.assertGreaterEqual(damos.bilan(r)["identique"], 0.8 * len(self.cartes))
+        for c, x in zip(self.cartes, r):                                              # « à vérifier » : seulement des valeurs
+            if x["statut"] == damos.DEDUITE:                                          # seules, au bord d'un bloc déplacé
+                self.assertEqual((c["type"], x["confiance"]), ("valeur", 60), c["nom"])
         self.assertGreater(len({x["adresse"] - c["adresse"] for c, x in zip(self.cartes, r)}), 3)
 
     def test_carte_retouchee_dans_un_fichier_deplace(self):

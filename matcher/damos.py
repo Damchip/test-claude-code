@@ -20,7 +20,11 @@ from . import ols
 CONTEXTE = 16            # octets comparés de chaque côté d'un élément
 MARGE_ZONE = 0x80000     # la recherche se fait autour de la zone des cartes du Damos
 VOISINAGE = 4096         # distance maximale d'un voisin dont on essaie le décalage (la ressemblance tranche)
-SERRE = 64               # distance maximale des DEUX voisins pour déduire une position sans autre preuve
+SERRE = 64
+LARGE = 48               # octets regardés de chaque côté d'une valeur seule pour savoir si elle est bien dans son bloc
+PORTEE = 256             # jusqu'où l'on s'éloigne d'une valeur seule pour trouver du contenu qui prouve son bloc
+RECHERCHES_MAX = 6000    # recherches de valeurs seules dans tout le fichier avant de les espacer (voir bloc)
+PROCHE = 4096            # distance à laquelle on cherche un jumeau dans le Damos (tableaux de structures identiques)               # distance maximale des DEUX voisins pour déduire une position sans autre preuve
 DELTAS_RECENTS = 6
 OCCURRENCES_MAX = 6
 CELLULES_COMPAREES = 2048
@@ -53,6 +57,10 @@ def _correlation(a, b):
 class _Recherche:
     def __init__(self, src, dst, zone_src, zone_dst, gros_boutiste, fin=None):
         self.src, self.dst, self.gros = src, dst, gros_boutiste
+        self.suivi = False               # le dernier élément traité a-t-il été retrouvé ?
+        self.reprise = 0                 # adresse à partir de laquelle une valeur seule sera de nouveau cherchée partout
+        self.echecs = 0
+        self.recherches = 0
         self.slo, self.shi = max(0, zone_src[0]), min(len(src), zone_src[1])
         self.lo, self.hi = max(0, zone_dst[0]), min(len(dst), zone_dst[1])
         self.fin = fin if fin is not None else time.monotonic() + BUDGET_S
@@ -99,16 +107,88 @@ class _Recherche:
         fenetre = src[a - g:a] + (src[a:a + n] if egal else b"") + src[fa:fa + d]
         return egal, g, d, not _plat(fenetre)
 
+    def _cote(self, a, t, sens, suite=0):
+        """Ce côté de l'élément est-il du même bloc dans la cible ? +1 oui, -1 non, 0 on ne peut pas dire.
+
+        Oui si, en s'éloignant de l'élément, les octets restent identiques jusqu'à rencontrer du contenu « parlant »
+        (les 00 et les FF se trouvent partout et ne prouvent rien). Si une différence arrive avant, on regarde les
+        48 octets de ce côté : quelques valeurs changées dans un même bloc laissent la plupart des octets parlants
+        identiques ; en majorité différents, c'est un autre bloc."""
+        src, dst = self.src, self.dst
+        if sens < 0:
+            n = min(PORTEE, a, t)
+            u, v = src[a - n:a], dst[t - n:t]
+        else:
+            n = min(PORTEE, len(src) - a, len(dst) - t)
+            u, v = src[a:a + n], dst[t:t + n]
+        if not n:
+            return 0
+        x = int.from_bytes(u, "big") ^ int.from_bytes(v, "big")
+        if not x:
+            egal = u
+        elif sens < 0:
+            egal = u[n - ((x & -x).bit_length() - 1) // 8:]            # octets identiques juste avant l'élément
+        else:
+            egal = u[:n - (x.bit_length() + 7) // 8]                   # octets identiques juste après
+        if len(egal) - egal.count(0) - egal.count(255) >= 4:
+            return 1
+        if not x:
+            return 0                                                   # tout est identique, mais rien ne parle
+        u, v = (u[-LARGE:], v[-LARGE:]) if sens < 0 else (u[:LARGE], v[:LARGE])
+        parlants = egaux = 0
+        for p, q in zip(u, v):
+            if p not in (0, 255) or q not in (0, 255):
+                parlants += 1
+                egaux += p == q
+        if parlants < 4:
+            return 0
+        return 1 if egaux >= 0.7 * parlants else -1 if egaux < 0.5 * parlants else 0
+
+    def _discriminant(self, a, n, t, g, d):
+        """L'entourage de l'élément désigne-t-il CET endroit, et pas un jumeau ? Dans un tableau de structures
+        identiques, 16 octets de part et d'autre se retrouvent à l'identique un peu plus loin : on élargit alors la
+        fenêtre (48 puis 128 octets) tant qu'elle reste égale dans la cible, jusqu'à ce qu'elle soit seule de son
+        espèce dans le voisinage du Damos. Renvoie la largeur retenue (0 = rien de probant)."""
+        src, dst = self.src, self.dst
+        lo, hi = max(0, a - PROCHE), min(len(src), a + n + PROCHE)
+        for k, ctx in enumerate((None, LARGE, 128)):
+            if ctx is None:
+                gg, dd = g, d
+            else:
+                gg, dd = min(ctx, a, t), min(ctx, len(src) - a - n, len(dst) - t - n)
+                if gg <= g and dd <= d:
+                    continue
+            u = src[a - gg:a + n + dd]
+            if k and dst[t - gg:t + n + dd] != u:
+                return 0
+            if len(u) < 8 or len(set(u)) < 4:        # trop court, ou trop pauvre (des 01 et des 03) pour désigner un endroit
+                continue
+            i = src.find(u, lo, hi)
+            if i >= 0 and src.find(u, i + 1, hi) < 0:
+                return len(u)
+        return 0
+
     def _au_decalage(self, a, n, taille, delta):
         r = self._compare(a, n, delta)
         if r is None:
             return None
         egal, g, d, varie = r
+        t = a + delta
+        # Une valeur seule (ou un plateau) ne prouve rien par elle-même : au bord d'un bloc déplacé, l'octet qui suit
+        # le bloc voisin lui ressemble une fois sur deux, et dans un tableau de structures elle a des jumelles.
+        seule = n // taille < 3 or _plat(self.src[a:a + n])
         if egal:
+            if not seule:
+                if g + n + d >= 8 and varie:
+                    return delta, IDENTIQUE, 100 if g + d >= CONTEXTE or (n >= 8 and g + d >= 8) else 90
+                return None
+            largeur = self._discriminant(a, n, t, g, d)
+            if largeur and self._cote(a, t, -1) > 0 and self._cote(a + n, t + n, 1) > 0:
+                return delta, IDENTIQUE, 100 if g + d >= CONTEXTE or largeur >= 2 * LARGE else 90
             if g + n + d >= 8 and varie:
-                return delta, IDENTIQUE, 100 if g + d >= CONTEXTE or (n >= 8 and g + d >= 8) else 90
+                return delta, DEDUITE, 60       # plausible, pas prouvé : à vérifier
             return None
-        if g >= 6 and d >= 6 and varie and self.ressemblance(a, n, taille, delta)[2]:
+        if g >= (8 if seule else 6) and d >= (8 if seule else 6) and varie and self.ressemblance(a, n, taille, delta)[2]:
             return delta, MODIFIEE, 85 if g + d >= 2 * CONTEXTE else 75
         return None
 
@@ -175,10 +255,24 @@ class _Recherche:
         if n > 0 and 0 <= a and a + n <= len(self.src):
             for delta in self.recents if 0 in self.recents else self.recents + [0]:
                 r = self._au_decalage(a, n, taille, delta)
-                if r:
+                if r and r[1] != DEDUITE:        # « à vérifier » : on verra au second passage, quand la place sera connue
                     break
-            if not r:
+                r = None
+            # Un très gros Damos passerait sa minute à chercher partout des valeurs seules introuvables : passé
+            # RECHERCHES_MAX recherches, là où l'on a perdu le fil (huit recherches vaines de suite), on ne retente
+            # plus qu'une valeur seule tous les 256 octets.
+            seule = n // taille < 3 or _plat(self.src[a:a + n])
+            if not r and not (seule and a < self.reprise):
                 r = self._par_recherche(a, n, taille)
+                if seule:
+                    self.recherches += 1
+                    if not r:
+                        self.echecs += 1
+                        if self.echecs >= 8 and self.recherches > RECHERCHES_MAX:
+                            self.reprise = a + 256
+        self.suivi = bool(r)
+        if r:
+            self.echecs = 0
         if r:
             delta = r[0]
             if delta in self.recents:
@@ -208,6 +302,32 @@ class _Recherche:
             self.blocs[cle] = None
         return len(perdants)
 
+    def isoles(self):
+        """Une valeur seule située à un décalage qu'aucun de ses deux voisins retrouvés ne partage n'est pas crédible :
+        les blocs déplacés contiennent des suites d'éléments. Renvoie le nombre d'éléments écartés."""
+        situes = [cle for cle in sorted(self.blocs) if self.blocs[cle]]
+        ecartes = []
+        for k, (a, n) in enumerate(situes):
+            taille = self.tailles.get((a, n), 1)
+            if n // taille >= 3 and not _plat(self.src[a:a + n]):
+                continue
+            voisins = [situes[j] for j in (k - 1, k + 1) if 0 <= j < len(situes) and abs(situes[j][0] - a) <= VOISINAGE]
+            if voisins and all(self.blocs[v][0] != self.blocs[(a, n)][0] for v in voisins):
+                ecartes.append((a, n))
+        for cle in ecartes:
+            self.blocs[cle] = None
+        return len(ecartes)
+
+    def _occupation(self):
+        """Les endroits de la cible déjà attribués, triés : [(début, fin)]."""
+        return sorted((a + r[0], a + r[0] + n) for (a, n), r in self.blocs.items() if r)
+
+    @staticmethod
+    def _libre(occupes, t, n):
+        import bisect
+        k = bisect.bisect_left(occupes, (t + n, -1))
+        return not any(fin > t for _, fin in occupes[max(0, k - 4):k])
+
     def _encadrement(self):
         """Pour chaque élément non retrouvé : (adresse, longueur, voisin retrouvé avant, après) — (adresse, longueur, décalage)."""
         import bisect
@@ -227,16 +347,28 @@ class _Recherche:
         2. une carte ou une courbe dont les valeurs ressemblent nettement à celles du Damos à l'un de ces décalages
            est retrouvée (valeurs différentes) ;
         3. sinon, si l'élément est serré entre deux voisins au même décalage, la position est déduite."""
+        import bisect
         for _ in range(4):
             trouves = 0
+            occupes = self._occupation()
             for a, n, avant, apres in list(self._encadrement()):
+                prouve, plausibles = None, []
                 for v in (avant, apres):
-                    if v and abs(v[0] - a) <= VOISINAGE:
+                    if v and abs(v[0] - a) <= VOISINAGE and v[2] not in [p[0] for p in plausibles]:
                         r = self._au_decalage(a, n, self.tailles[(a, n)], v[2])
-                        if r:
-                            self.blocs[(a, n)] = r
-                            trouves += 1
+                        if r and r[1] != DEDUITE:
+                            prouve = r
                             break
+                        if r:
+                            plausibles.append(r)
+                # Plausible sans preuve (bord de bloc) : seulement si la place est libre dans la cible, et s'il n'y a pas
+                # deux places possibles — sinon on ne dit rien.
+                libres = [r for r in plausibles if self._libre(occupes, a + r[0], n)]
+                r = prouve or (libres[0] if len(libres) == 1 else None)
+                if r:
+                    self.blocs[(a, n)] = r
+                    bisect.insort(occupes, (a + r[0], a + r[0] + n))
+                    trouves += 1
             if not trouves:
                 break
         for a, n, avant, apres in list(self._encadrement()):
@@ -264,8 +396,13 @@ class _Recherche:
                 if not (0 <= t and t + n <= len(self.dst)):
                     continue
                 egal = self.src[a:a + n] == self.dst[t:t + n]
-                if egal and n >= 8:
-                    # même contenu (un plateau, le plus souvent) entre deux voisins au même décalage
+                debut, fin = avant[0] + avant[1], apres[0]
+                if egal and debut <= a and a + n <= fin and self.src[debut:fin] == self.dst[debut + delta:fin + delta]:
+                    # tout ce qui sépare ses deux voisins, retrouvés au même décalage, est identique dans la cible
+                    self.blocs[(a, n)] = (delta, IDENTIQUE, 90)
+                elif egal and (n >= 8 or (debut <= a and a + n <= fin and 0 < fin - debut <= VOISINAGE and
+                                          sum(map(eq, self.src[debut:fin], self.dst[debut + delta:fin + delta])) >= 0.9 * (fin - debut))):
+                    # même contenu entre deux voisins au même décalage, dans une étendue presque toute identique
                     self.blocs[(a, n)] = (delta, IDENTIQUE, 80)
                 elif ecart_avant <= SERRE and ecart_apres <= SERRE:
                     plausible = self.ressemblance(a, n, taille, delta)[2]
@@ -327,6 +464,7 @@ def retrouver(projet, cible):
         if any(sonde._par_recherche(a, n, blocs[(a, n)]) for a, n in longs[::pas]):
             rech = passe((0, len(cible)))
     rech.conflits()
+    rech.isoles()
     rech.voisins()
     rech.conflits()
 
@@ -377,20 +515,38 @@ def _axe_valeurs(axe, n, binaire, adresse, gros_boutiste):
     return _physique(brutes, axe["facteur"], axe["decalage"]) if brutes else None
 
 
+def cellule(carte, ligne, colonne):
+    """Rang, dans la suite des cellules rangées en mémoire, de la cellule affichée à (ligne, colonne).
+
+    Une carte est rangée ligne par ligne (pour chaque point de Y, tous ceux de X), sauf si sa description dit
+    « par colonnes » (A2L : COLUMN_DIR — pour chaque point de X, tous ceux de Y)."""
+    return colonne * carte["rows"] + ligne if carte.get("par_colonnes") else ligne * carte["cols"] + colonne
+
+
+def _brutes(carte, binaire, adresse, gros):
+    """Les valeurs brutes de la carte, dans l'ordre de la mémoire ; avec un masque de bits, seuls ces bits comptent."""
+    masque = carte.get("masque")
+    v = ols.valeurs(binaire, adresse, carte["cols"] * carte["rows"], carte["taille"], gros,
+                    carte["signe"] and not masque, carte.get("flottant", False))
+    if v and masque:
+        decale = (masque & -masque).bit_length() - 1
+        v = [(x & masque) >> decale for x in v]
+    return v
+
+
 def valeurs_carte(projet, carte, cible=None, resultat=None):
     """Valeurs physiques d'une carte : celles du Damos et, si elle a été retrouvée, celles du fichier cible.
 
     Renvoie {x, y, z, x_cible, y_cible, z_cible} — z en lignes ; les entrées cible valent None si non retrouvées."""
     gros = projet["gros_boutiste"]
-    n = carte["cols"] * carte["rows"]
+    cols, rows = carte["cols"], carte["rows"]
 
     def lire(binaire, adresse, ax, ay):
-        z = (ols.valeurs(binaire, adresse, n, carte["taille"], gros, carte["signe"], carte.get("flottant", False))
-             if adresse is not None else None)
+        z = _brutes(carte, binaire, adresse, gros) if adresse is not None else None
         z = _physique(z, carte["facteur"], carte["decalage"]) if z else None
-        lignes = [z[i * carte["cols"]:(i + 1) * carte["cols"]] for i in range(carte["rows"])] if z else None
-        return (_axe_valeurs(carte.get("x"), carte["cols"], binaire, ax, gros),
-                _axe_valeurs(carte.get("y"), carte["rows"], binaire, ay, gros), lignes)
+        lignes = [[z[cellule(carte, r, k)] for k in range(cols)] for r in range(rows)] if z else None
+        return (_axe_valeurs(carte.get("x"), cols, binaire, ax, gros),
+                _axe_valeurs(carte.get("y"), rows, binaire, ay, gros), lignes)
 
     x, y, z = lire(projet["binaire"], carte["adresse"], carte.get("x", {}).get("adresse"), carte.get("y", {}).get("adresse"))
     out = {"x": x, "y": y, "z": z, "x_cible": None, "y_cible": None, "z_cible": None}

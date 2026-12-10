@@ -19,13 +19,13 @@ import re
 import time
 from collections import OrderedDict
 
-from matcher import damos, ols
+from matcher import a2l, damos, memoire, ols
 
 ID = re.compile(r"[0-9a-f]{16}")
 SHA = re.compile(r"[0-9a-f]{64}")
 CIBLE_MAX_AGE = 48 * 3600
 CIBLE_MAX = 64 * 1024 * 1024
-VERSION_RESULTAT = 2           # à changer quand la recherche change : les résultats gardés sont recalculés
+VERSION_RESULTAT = 3           # à changer quand la recherche change : les résultats gardés sont recalculés
 
 _projets = OrderedDict()       # id -> projet (un binaire de 8 Mo chacun : deux en mémoire au plus)
 _cibles = OrderedDict()        # sha -> octets
@@ -92,23 +92,79 @@ def _par_type(cartes):
     return n
 
 
-def importer(data_dir, fichier, contenu):
-    """Lit un projet .ols et le range dans la bibliothèque. Renvoie sa fiche. Lève ErreurDamos (message lisible)."""
+def _qualite(projet):
+    """Pour départager deux hypothèses d'adresse de début : la part d'axes croissants, puis le nombre de cartes logées."""
+    lus, total = projet.get("axes_lus", (0, 0))
+    return (round(lus / total, 2) if total >= 10 else 0.0, len(projet["cartes"]))
+
+
+def _memoire_plausible(projet):
+    """Les axes d'une calibration sont croissants. S'ils ne le sont pas dans cette mémoire, ce n'est pas la bonne."""
+    lus, total = projet.get("axes_lus", (0, 0))
+    if total >= 20 and lus < 0.5 * total:
+        raise a2l.ErreurA2l("Ce fichier de mémoire ne va pas avec cette description A2L : les axes des cartes ne s'y lisent "
+                            f"pas ({lus} sur {total}). Il faut le fichier du même logiciel (même version).")
+    return projet
+
+
+def _projet_a2l(contenu, mem):
+    """Une description A2L avec son fichier de mémoire (HEX, S-Record ou binaire). Renvoie (projet, forme de la mémoire)."""
+    if mem is None:
+        raise ErreurDamos("Une description A2L ne contient pas les valeurs : choisis en même temps le fichier de mémoire "
+                          "qui va avec (.hex, .s19 ou .bin).")
     try:
-        projet = ols.lire(contenu)
-    except ols.ErreurOls as e:
+        forme = memoire.est_texte_memoire(mem)
+        if forme:
+            base, image = memoire.image(mem)
+            return _memoire_plausible(a2l.lire(contenu, base, image)), forme
+        # Un .bin ne dit pas à quelle adresse il commence : on essaie 0 (lecture complète), puis le début de chaque
+        # zone de mémoire que l'A2L annonce, et on garde l'hypothèse qui loge le plus de calibrations.
+        meilleur, derniere = None, None
+        for base in [0] + a2l.zones(contenu):
+            try:
+                p = a2l.lire(contenu, base, mem)
+            except a2l.ErreurA2l as e:
+                derniere = e
+                continue
+            if meilleur is None or _qualite(p) > _qualite(meilleur):
+                meilleur = p
+        if meilleur is None:
+            raise derniere or a2l.ErreurA2l("Description A2L illisible.")
+        return _memoire_plausible(meilleur), "bin"
+    except (a2l.ErreurA2l, memoire.ErreurMemoire) as e:
         raise ErreurDamos(str(e))
-    ident = hashlib.sha256(contenu).hexdigest()[:16]
+
+
+def importer(data_dir, fichier, contenu, mem=None, nom_memoire=""):
+    """Lit un projet .ols, ou une description .a2l avec son fichier de mémoire (mem), et le range dans la bibliothèque.
+
+    Renvoie sa fiche. Lève ErreurDamos (message lisible)."""
+    source = {"source": "ols"}
+    if a2l.est_a2l(contenu) and not contenu.startswith(ols.SIGNATURE):
+        projet, forme = _projet_a2l(contenu, mem)
+        ident = hashlib.sha256(contenu + b"\0" + mem).hexdigest()[:16]
+        source = {"source": "a2l", "memoire": os.path.basename(nom_memoire or "")[:200], "forme_memoire": forme,
+                  "raisons": projet.get("raisons", {})}
+    else:
+        if mem is not None and (memoire.est_texte_memoire(contenu) or not contenu.startswith(ols.SIGNATURE)):
+            raise ErreurDamos("Aucun des deux fichiers n'est une description A2L ni un projet WinOLS.")
+        try:
+            projet = ols.lire(contenu)
+        except ols.ErreurOls as e:
+            raise ErreurDamos(str(e))
+        ident = hashlib.sha256(contenu).hexdigest()[:16]
     projet["cartes"] = _fusionner(projet["cartes"])
     meta = {"id": ident, "fichier": os.path.basename(fichier or "")[:200], "titre": titre(projet["infos"], fichier or ""),
             "infos": projet["infos"], "cartes": _par_type(projet["cartes"]), "hors_binaire": projet["hors_binaire"],
             "base": projet.get("base", 0),
             "annoncees": projet.get("annoncees", 0), "lues": projet.get("lues", 0),
+            "axes_lus": list(projet.get("axes_lus", (0, 0))),
             "ignorees": projet.get("ignorees", 0), "potentielles": projet.get("potentielles", 0),
             "taille_binaire": len(projet["binaire"]), "sha_binaire": hashlib.sha256(projet["binaire"]).hexdigest(),
-            "gros_boutiste": projet["gros_boutiste"], "importe_le": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}"}
+            "gros_boutiste": projet["gros_boutiste"], "importe_le": f"{dt.datetime.now():%Y-%m-%d %H:%M:%S}"} | source
     corps = {"cartes": projet["cartes"], "dossiers": {str(k): v for k, v in projet["dossiers"].items()},
-             "gros_boutiste": projet["gros_boutiste"], "infos": projet["infos"], "base": projet.get("base", 0)}
+             "gros_boutiste": projet["gros_boutiste"], "infos": projet["infos"], "base": projet.get("base", 0),
+             "source": source["source"]}
     _ecrire(_chemin(data_dir, ident, ".bin.gz"), gzip.compress(projet["binaire"], 6))
     _ecrire(_chemin(data_dir, ident, ".json.gz"), gzip.compress(json.dumps(corps, ensure_ascii=False).encode("utf-8"), 6))
     _ecrire(_chemin(data_dir, ident, ".meta.json"), json.dumps(meta, ensure_ascii=False, indent=1).encode("utf-8"))
@@ -151,6 +207,7 @@ def charger(data_dir, ident):
         raise ErreurDamos("Damos introuvable.")
     projet["dossiers"] = {int(k): v for k, v in projet.get("dossiers", {}).items()}
     projet.setdefault("base", 0)                     # Damos importé avant la 1.72.1 : adresse de base inconnue
+    projet.setdefault("source", "ols")
     avant = len(projet["cartes"])
     projet["cartes"] = _fusionner(projet["cartes"])
     if len(projet["cartes"]) != avant:               # importé avant la 1.72.1 : les doublons comptaient dans la fiche
@@ -198,16 +255,57 @@ def purger_cibles(data_dir, maintenant=None):
 
 
 def deposer_cible(data_dir, contenu):
-    """Garde le fichier à modifier le temps de l'analyse. Renvoie son empreinte (sha256)."""
+    """Garde le fichier à modifier le temps de l'analyse. Renvoie son empreinte (sha256).
+
+    Un fichier HEX ou S-Record est mis à plat (octets rangés de la première à la dernière adresse) : c'est cette image
+    qui est gardée et analysée ; l'adresse de son premier octet est notée à côté (voir info_cible)."""
     if not contenu:
         raise ErreurDamos("Fichier vide.")
     if len(contenu) > CIBLE_MAX:
         raise ErreurDamos("Fichier trop gros (64 Mo au plus).")
     purger_cibles(data_dir)
+    info = {}
+    forme = memoire.est_texte_memoire(contenu)
+    if forme:
+        try:
+            base, contenu = memoire.image(contenu)
+        except memoire.ErreurMemoire as e:
+            raise ErreurDamos(str(e))
+        info = {"base": base, "forme": forme}
     sha = hashlib.sha256(contenu).hexdigest()
     _ecrire(os.path.join(_dossier(data_dir, "cibles"), sha + ".bin"), contenu)
+    chemin_info = os.path.join(_dossier(data_dir, "cibles"), sha + ".info.json")
+    if info:
+        _ecrire(chemin_info, json.dumps(info).encode("utf-8"))
+    else:
+        try:
+            os.remove(chemin_info)             # le même contenu avait été déposé en HEX : ce dépôt-ci est un binaire
+        except OSError:
+            pass
     _garder(_cibles, sha, contenu)
     return sha
+
+
+def info_cible(data_dir, sha):
+    """{base, forme} d'un fichier déposé en HEX ou S-Record ; {} pour un binaire."""
+    if not SHA.fullmatch(sha or ""):
+        return {}
+    try:
+        with open(os.path.join(_dossier(data_dir, "cibles"), sha + ".info.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def base_cible(data_dir, projet, sha):
+    """Ce qu'il faut ajouter à une position dans le fichier déposé pour avoir une adresse du calculateur.
+
+    Un HEX ou un S-Record le dit lui-même. Pour un binaire : la même base que le projet WinOLS (même découpage de la
+    mémoire) ; avec un Damos A2L, un binaire est une lecture de la mémoire à partir de 0."""
+    info = info_cible(data_dir, sha)
+    if "base" in info:
+        return info["base"]
+    return projet.get("base", 0) if projet.get("source", "ols") == "ols" else 0
 
 
 def lire_cible(data_dir, sha):
@@ -304,7 +402,7 @@ def detail(projet, i, cible=None, resultats=None):
             "adresse": r["adresse"] if r else None, "statut": r["statut"] if r else "",
             "confiance": r["confiance"] if r else 0, "modifiee": bool(r and r["modifiee"]),
             "axes": axes, "valeurs": v, "gros_boutiste": projet["gros_boutiste"],
-            "flottant": bool(c.get("flottant"))}
+            "flottant": bool(c.get("flottant")), "masque": c.get("masque", 0), "par_colonnes": bool(c.get("par_colonnes"))}
 
 
 def export_csv(projet, resultats=None, sep=";"):
