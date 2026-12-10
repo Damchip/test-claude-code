@@ -4599,7 +4599,7 @@ if ($("#tarifsCard")) {
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
 const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false };
-const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15 };
+const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15, manuel: 16 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
 const dmHex = v => v == null ? "—" : "0x" + v.toString(16).toUpperCase();
@@ -4915,7 +4915,7 @@ function dmFiltrer() {
     }
     if (!garde) continue;
     if ((type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type)
-      || (statut === "autre" ? !(DM.autre && DM.autre.diff.has(l[DM_C.i])) : statut === "retouche" ? !l[DM_C.retouches] : statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
+      || (statut === "autre" ? !(DM.autre && DM.autre.diff.has(l[DM_C.i])) : statut === "retouche" ? !l[DM_C.retouches] : statut === "manuel" ? !l[DM_C.manuel] : statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
       || (dossier && !l[DM_C.dossiers].includes(+dossier)) || (appris && !appris.has(l[DM_C.i]))) { masques++; continue; }
     (approche ? approchants : adresse === 2 ? parAdresseFichier : adresse ? parAdresse : exacts).push(l);
   }
@@ -4935,7 +4935,7 @@ function dmFiltrer() {
     const st = DM_STATUTS[l[DM_C.statut]], ap = appris && appris.get(l[DM_C.i]);
     return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td><td>${esc(l[DM_C.desc])}</td>
       <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmAdr(l[DM_C.adrDamos])}</td>`
-      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}${DM.autre && DM.autre.diff.has(l[DM_C.i]) ? ` <span class="badge dm-autre-pastille" title="Cellules différentes dans l'autre fichier">≠ ${DM.autre.diff.get(l[DM_C.i]).cellules}</span>` : ""}</td>` : "")
+      + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.manuel] ? ` <span class="badge dm-pastille" title="${l[DM_C.manuel] === 2 ? "Place reprise d'un fichier du même logiciel, où elle avait été fixée à la main" : "Place fixée à la main"}">à la main</span>` : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}${DM.autre && DM.autre.diff.has(l[DM_C.i]) ? ` <span class="badge dm-autre-pastille" title="Cellules différentes dans l'autre fichier">≠ ${DM.autre.diff.get(l[DM_C.i]).cellules}</span>` : ""}</td>` : "")
       + (ap ? `<td class="dm-appris"><span class="badge ${ap.fiches === DM.apprisFiches ? "ok" : ""}" title="Nombre de fiches de cette prestation qui touchent cette carte">${ap.fiches} / ${DM.apprisFiches}</span> <span class="muted small" title="Ce que les fiches y changent (${ap.cellules} cellule${ap.cellules > 1 ? "s" : ""} en médiane)">${dmApprisTexte(ap)}</span></td>` : "") + "</tr>";
   }).join("") + "</tbody></table>" : "";
 }
@@ -4956,8 +4956,140 @@ async function dmOuvrir(i) {
     DM.detail = await dmJSON(`/damos/${DM.id}/carte/${i}` + (DM.cible ? `?cible=${DM.cible.sha}` + (DM.autre ? `&autre=${DM.autre.sha}` : "") : ""));
     DM.vue = DM.detail.valeurs.z_cible ? (DM.autre && DM.autre.diff.has(i) ? "ecart_autre" : "fichier") : "damos";
     DM.sel = null;
+    if (!DM.recal || DM.recal.i !== i) DM.recal = { i, adresse: DM.detail.adresse, x: null, y: null, essai: null, places: null, ouvert: null, message: "" };
     dmDetail();
   } catch (e) { $("#dm_detail").innerHTML = `<div class="muted small">${esc(e.message)}</div>`; }
+}
+
+/* ----- Recaler une carte à la main : l'essayer à une adresse du fichier, puis fixer cette adresse ----- */
+/* Une adresse tapée, en hexadécimal. Comme dans WinOLS (base ajoutée) si elle sort du fichier : la base est retirée. */
+function dmAdresseTapee(texte) {
+  const t = texte.trim().toLowerCase().replace(/^0x/, "").replace(/h$/, "").replace(/[\s_]/g, "");
+  if (!/^[0-9a-f]{1,9}$/.test(t)) return null;
+  let v = parseInt(t, 16);
+  const base = dmBase(true), taille = DM.cible ? DM.cible.taille : 0;
+  if (base && (DM.source === "a2l" ? v >= base : v >= taille) && v - base < taille) v -= base;
+  return v;
+}
+const dmAdresseDite = v => v == null ? "" : dmPrincipale(v, true);
+
+function dmRecalBloc() {
+  const c = DM.detail, r = DM.recal;
+  if (!DM.cible || !r) return "";
+  const ouvert = r.ouvert == null ? c.statut === "introuvable" || c.statut === "deduite" : r.ouvert;   // ouvert d'office là où il sert
+  const axes = ["x", "y"].filter(k => c.axes[k] && !c.axes[k].fixe);
+  const etat = c.manuel === 1 ? "place fixée à la main" : c.manuel === 2 ? "place reprise d'un fichier du même logiciel" : "";
+  return `<details id="dm_recal" class="dm-recal" ${ouvert ? "open" : ""}>
+    <summary>Recaler cette carte à la main${etat ? ` <span class="badge dm-pastille">${etat}</span>` : ""}</summary>
+    <div class="muted small dm-aide">Essaie la carte à une adresse de ton fichier : ses valeurs s'affichent telles qu'elles seraient lues là, à côté de celles du Damos.
+      Quand c'est la bonne place, fixe-la : elle est retenue pour ce fichier et pour les fichiers du même logiciel.</div>
+    <div class="patch-row dm-rc-ligne">
+      <label>Adresse dans le fichier <input id="dm_rc_adr" size="11" placeholder="0x…" autocomplete="off" value="${dmAdresseDite(r.adresse)}"></label>
+      <button type="button" class="sm" id="dm_rc_essayer">Essayer</button>
+      <span class="dm-rc-pas">${[["-ligne", "◀ ligne"], ["-cellule", "◀ cellule"], ["-octet", "◀ octet"], ["+octet", "octet ▶"], ["+cellule", "cellule ▶"], ["+ligne", "ligne ▶"]]
+        .filter(p => c.type !== "valeur" || p[0].endsWith("octet")).filter(p => c.type === "carte" || !p[0].endsWith("ligne"))
+        .map(p => `<button type="button" class="ghost sm" data-rc="${p[0]}">${p[1]}</button>`).join("")}</span>
+      <button type="button" class="ghost sm" id="dm_rc_proposer">Proposer des places</button>
+    </div>
+    ${axes.length ? `<div class="patch-row dm-rc-ligne">${axes.map(k => `<label>Axe ${k.toUpperCase()} <input id="dm_rc_${k}" size="11" placeholder="${dmAdresseDite(c.axes[k].adresse) || "non retrouvé"}" autocomplete="off" value="${dmAdresseDite(r[k])}"></label>`).join("")}
+      <span class="muted small">à remplir seulement si un axe n'est pas à la bonne place</span></div>` : ""}
+    <div id="dm_rc_places">${dmRecalPlaces()}</div>
+    <div id="dm_rc_essai">${dmRecalEssai()}</div>
+    <div class="patch-row dm-rc-ligne">
+      <button type="button" id="dm_rc_fixer" ${r.essai && !r.essai.hors ? "" : "disabled"}>Fixer cette adresse</button>
+      ${c.manuel ? '<button type="button" class="ghost sm" id="dm_rc_retirer">Retirer le recalage</button>' : ""}
+      <span id="dm_rc_out" class="muted small">${esc(r.message || "")}</span>
+    </div>
+  </details>`;
+}
+
+const dmRessemblance = e => `${e.egales} cellule${e.egales > 1 ? "s" : ""} sur ${e.total} identique${e.egales > 1 ? "s" : ""} au Damos` + (e.correlation == null ? "" : ` · ressemblance ${e.correlation.toFixed(2).replace(".", ",")}`);
+
+function dmRecalPlaces() {
+  const p = DM.recal && DM.recal.places;
+  if (!p) return "";
+  if (p.supposee == null) return '<div class="muted small">Aucune carte voisine n\'a été retrouvée : la place ne peut pas être supposée. Tape une adresse.</div>';
+  return `<div class="dm-rc-places">Place supposée d'après les cartes voisines : <a href="#" data-rc-adr="${p.supposee}">${dmAdresseDite(p.supposee)}</a>
+    <span class="muted small">(cherché de ${dmAdresseDite(p.debut)} à ${dmAdresseDite(p.fin)})</span>`
+    + (p.places.length ? p.places.map(x => `<div><a href="#" data-rc-adr="${x.adresse}">${dmAdresseDite(x.adresse)}</a> — ${dmRessemblance(x)}</div>`).join("")
+      : '<div class="muted small">Aucune place de cette zone ne ressemble assez aux valeurs du Damos (ou la carte est trop petite, plate, à virgule ou à masque de bits) : essaie à la main.</div>') + "</div>";
+}
+
+function dmRecalEssai() {
+  const e = DM.recal && DM.recal.essai, c = DM.detail;
+  if (!e) return "";
+  if (e.hors) return `<div class="dm-rc-alerte">À ${dmAdresseDite(e.adresse)}, la carte sort du fichier.</div>`;
+  const ref = c.valeurs.z, LIGNES = 14, COLS = 20;
+  const lignes = e.z.slice(0, LIGNES).map((ligne, r) => "<tr>" + ligne.slice(0, COLS).map((v, k) =>
+    `<td class="${v !== ref[r][k] ? "dm-diff" : ""}" title="Damos : ${dmNombre(ref[r][k], c.decimales)}">${dmNombre(v, c.decimales)}</td>`).join("") + (ligne.length > COLS ? "<td>…</td>" : "") + "</tr>").join("");
+  const axe = (k, v) => v ? `<div class="muted small">Axe ${k} lu à ${dmAdresseDite(e["adresse_" + k.toLowerCase()])} : ${v.slice(0, 12).map(n => dmNombre(n, (c.axes[k.toLowerCase()] || {}).decimales)).join(" · ")}${v.length > 12 ? " …" : ""}</div>` : "";
+  return `<div class="dm-rc-essai"><div>À <b>${dmAdresseDite(e.adresse)}</b> : ${dmRessemblance(e)}</div>
+    ${e.chevauche.length ? `<div class="dm-rc-alerte">Cette place chevauche ${e.chevauche.length > 1 ? "des cartes déjà retrouvées" : "une carte déjà retrouvée"} : ${e.chevauche.map(x => esc(x.nom)).join(", ")}${e.chevauche.length === 5 ? "…" : ""}</div>` : ""}
+    <div class="dm-valeurs-wrap dm-rc-table"><table class="dm-valeurs"><tbody>${lignes}</tbody></table></div>
+    ${e.z.length > LIGNES ? `<div class="muted small">Les ${LIGNES} premières lignes sur ${e.z.length}.</div>` : ""}
+    <div class="muted small">Encadrées : les cellules qui diffèrent du Damos.</div>${axe("X", c.type !== "valeur" && e.adresse_x != null ? e.x : null)}${axe("Y", c.type === "carte" && e.adresse_y != null ? e.y : null)}</div>`;
+}
+
+function dmRecalRafraichir() {
+  if ($("#dm_rc_places")) $("#dm_rc_places").innerHTML = dmRecalPlaces();
+  if ($("#dm_rc_essai")) $("#dm_rc_essai").innerHTML = dmRecalEssai();
+  if ($("#dm_rc_fixer")) $("#dm_rc_fixer").disabled = !(DM.recal.essai && !DM.recal.essai.hors);
+  if ($("#dm_rc_out")) $("#dm_rc_out").textContent = DM.recal.message || "";
+}
+
+/* Lit les adresses tapées ; renvoie false (et le dit) si l'une est illisible. */
+function dmRecalLire() {
+  const r = DM.recal;
+  for (const [k, id] of [["adresse", "#dm_rc_adr"], ["x", "#dm_rc_x"], ["y", "#dm_rc_y"]]) {
+    const el = $(id);
+    if (!el) { if (k !== "adresse") r[k] = null; continue; }
+    const v = el.value.trim() ? dmAdresseTapee(el.value) : null;
+    if (el.value.trim() && v == null) { r.message = "Adresse illisible : tape-la en hexadécimal, par exemple 0x7362F0."; dmRecalRafraichir(); return false; }
+    r[k] = v;
+  }
+  if (r.adresse == null) { r.message = "Tape une adresse, ou clique « Proposer des places »."; dmRecalRafraichir(); return false; }
+  return true;
+}
+
+async function dmRecalEssayer() {
+  const r = DM.recal, i = r.i;
+  r.message = ""; r.ouvert = true;
+  try {
+    const q = new URLSearchParams({ cible: DM.cible.sha, adresse: r.adresse });
+    if (r.x != null) q.set("x", r.x);
+    if (r.y != null) q.set("y", r.y);
+    const e = await dmJSON(`/damos/${DM.id}/carte/${i}/essai?${q}`);
+    if (DM.recal.i !== i) return;
+    r.essai = e;
+    if ($("#dm_rc_adr")) $("#dm_rc_adr").value = dmAdresseDite(r.adresse);
+  } catch (err) { r.essai = null; r.message = err.message; }
+  dmRecalRafraichir();
+}
+
+async function dmRecalProposer() {
+  const r = DM.recal, i = r.i;
+  r.message = "Recherche des places…"; r.ouvert = true; dmRecalRafraichir();
+  try {
+    const p = await dmJSON(`/damos/${DM.id}/carte/${i}/places?cible=${DM.cible.sha}`);
+    if (DM.recal.i !== i) return;
+    r.places = p; r.message = "";
+    const premiere = p.places.length ? p.places[0].adresse : p.supposee;
+    if (r.adresse == null && premiere != null) { r.adresse = premiere; if ($("#dm_rc_adr")) $("#dm_rc_adr").value = dmAdresseDite(premiere); dmRecalRafraichir(); return dmRecalEssayer(); }
+  } catch (err) { r.message = err.message; }
+  dmRecalRafraichir();
+}
+
+async function dmRecalFixer(retirer) {
+  const r = DM.recal, i = r.i;
+  if (!retirer && !dmRecalLire()) return;
+  try {
+    const d = await postJSON(`/damos/${DM.id}/carte/${i}/recaler?cible=${DM.cible.sha}`, retirer ? { adresse: null } : { adresse: r.adresse, x: r.x, y: r.y });
+    DM.lignes[i] = d.ligne; DM.detail = d.detail;
+    DM.recal = { i, adresse: d.detail.adresse, x: null, y: null, essai: null, places: null, ouvert: true,
+      message: retirer ? "Recalage retiré : la carte reprend le résultat de la recherche." : `Place fixée à ${dmAdresseDite(d.detail.adresse)}. La carte peut maintenant être retouchée.` };
+    DM.vue = d.detail.valeurs.z_cible ? "fichier" : "damos"; DM.sel = null;
+    dmBilan(); dmFiltrer(); dmDetail();
+  } catch (err) { r.message = err.message; dmRecalRafraichir(); }
 }
 
 const DM_EXPLICATIONS = {
@@ -5241,7 +5373,8 @@ function dmDetail() {
       </div>
       <div class="muted small dm-aide">Clique une cellule (glisse ou Maj+clic pour une zone), tape la valeur puis Entrée. Flèches haut/bas et Tab pour passer à la cellule voisine.${limites}
         Les cellules retouchées sont sur fond orange ; celles qui diffèrent du Damos sont encadrées.</div>` : DM.cible && c.adresse == null ? '<div class="muted small dm-aide">Carte non retrouvée dans ton fichier : elle ne peut pas être modifiée ici.</div>' : ""}
-    <div class="dm-valeurs-wrap">${table}</div>`;
+    <div class="dm-valeurs-wrap">${table}</div>
+    ${dmRecalBloc()}`;
   for (const b of document.querySelectorAll("#dm_detail [data-compte]")) {
     const n = b.dataset.compte === "damos" ? differentes : b.dataset.compte === "autre" ? autres : retouchees;
     b.textContent += ` (${n} cellule${n > 1 ? "s" : ""})`;
@@ -5449,6 +5582,25 @@ if ($("#dm_sel")) {
       try { DM.prepare = await postJSON(`/damos/${DM.id}/modifs/preparer?cible=${DM.cible.sha}`, {}); dmBandeau(); }
       catch (err) { e.target.disabled = false; $("#dm_prep_out").textContent = err.message; }
     }
+  });
+  $("#dm_detail").addEventListener("toggle", e => { if (e.target.id === "dm_recal" && DM.recal) DM.recal.ouvert = e.target.open; }, true);
+  $("#dm_detail").addEventListener("keydown", e => {
+    if (e.key === "Enter" && ["dm_rc_adr", "dm_rc_x", "dm_rc_y"].includes(e.target.id)) { e.preventDefault(); if (dmRecalLire()) dmRecalEssayer(); }
+  });
+  $("#dm_detail").addEventListener("click", e => {
+    const t = e.target;
+    if (!t.closest || !t.closest("#dm_recal") || !DM.recal) return;
+    if (t.dataset.rcAdr) { e.preventDefault(); DM.recal.adresse = +t.dataset.rcAdr; $("#dm_rc_adr").value = dmAdresseDite(DM.recal.adresse); if (dmRecalLire()) dmRecalEssayer(); }
+    else if (t.dataset.rc) {
+      if (!dmRecalLire()) return;
+      const c = DM.detail, pas = { octet: 1, cellule: c.taille, ligne: (c.par_colonnes ? c.rows : c.cols) * c.taille }[t.dataset.rc.slice(1)];
+      DM.recal.adresse = Math.max(0, DM.recal.adresse + (t.dataset.rc[0] === "-" ? -pas : pas));
+      $("#dm_rc_adr").value = dmAdresseDite(DM.recal.adresse); dmRecalEssayer();
+    }
+    else if (t.id === "dm_rc_essayer") { if (dmRecalLire()) dmRecalEssayer(); }
+    else if (t.id === "dm_rc_proposer") dmRecalProposer();
+    else if (t.id === "dm_rc_fixer") dmRecalFixer(false);
+    else if (t.id === "dm_rc_retirer") dmRecalFixer(true);
   });
   $("#dm_detail").addEventListener("click", async e => {
     if (e.target.dataset.op) { dmRetoucher(e.target.dataset.op); return; }

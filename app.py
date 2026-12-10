@@ -52,7 +52,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.78.0"
+APP_VERSION = "1.79.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -218,7 +218,7 @@ JOURNAL_ACTIONS = {
     "clients_supprimer": "Suppression de compte (RGPD)", "clients_niveau": "Niveau client",
     "clients_mdp": "Mot de passe client modifié",
     "damos_importer": "Damos importé", "damos_supprimer": "Damos supprimé", "damos_reglage": "Damos en ligne (réglage)",
-    "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier",
+    "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main",
     "fs_reglages_set": "Réglages fileservice", "clients_smtp_set": "Réglages e-mail",
     "equipe_creer": "Compte atelier créé", "equipe_modifier": "Compte atelier modifié",
     "passerelle_livrer": "Livraison (PC atelier)", "passerelle_statut": "Changement de statut (PC atelier)",
@@ -259,7 +259,7 @@ def _journaliser(resp):
                                              request.form.get("note")) if x)
         if ep == "clients_mdp":
             detail = (resp.get_json(silent=True) or {}).get("email") or ""
-        if ep in ("damos_importer", "damos_supprimer", "damos_preparer", "damos_reporter"):
+        if ep in ("damos_importer", "damos_supprimer", "damos_preparer", "damos_reporter", "damos_recaler"):
             cible = (resp.get_json(silent=True) or {}).get("titre") or ""
         if ep == "damos_preparer":
             r = resp.get_json(silent=True) or {}
@@ -272,6 +272,9 @@ def _journaliser(resp):
                 else "façons " + ", ".join(f"« {k} » ×{n}" for k, n in sorted(facons.items())))
             if r.get("relues"):
                 detail += f" · {r['relues']} relue(s) sur les axes du fichier"
+        if ep == "damos_recaler":
+            r = resp.get_json(silent=True) or {}
+            detail = f"{r.get('carte')} · " + (f"fixée à 0x{r.get('adresse'):X}" if r.get("fixee") and isinstance(r.get("adresse"), int) else "recalage retiré")
         if ep == "damos_reglage":
             detail = "autorisés" if (resp.get_json(silent=True) or {}).get("autorise") else "interdits"
         qui = g.tech["nom"] if getattr(g, "tech", None) else (f"PC · {g.passerelle['nom']}" if getattr(g, "passerelle", None) else "")
@@ -3310,6 +3313,74 @@ def damos_reporter(ident):
         return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "modifs": _damos_modifs(ident, sha)} | fait)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
+
+
+# --- recaler une carte à la main --------------------------------------------------------------------
+
+def _adresse_dite(v):
+    """Une adresse tapée (« 0x7362F0 », « 7362F0h », « 7561968 ») ou déjà nombre ; None si absente. Lève ValueError."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        raise ValueError
+    if isinstance(v, int):
+        return v
+    t = str(v).strip().lower().replace(" ", "").replace("_", "")
+    if t.startswith("0x") or t.endswith("h") or re.search(r"[a-f]", t):
+        return int(t.removeprefix("0x").removesuffix("h"), 16)
+    return int(t)
+
+
+@app.route("/damos/<ident>/carte/<int:i>/places")
+def damos_places(ident, i):
+    """Où la carte devrait se trouver d'après ses voisines, et les places du fichier qui lui ressemblent le plus."""
+    try:
+        projet, cible, resultats = _damos_contexte(ident, request.args.get("cible") or "")
+        if cible is None:
+            raise damos_bib.ErreurDamos("Dépose d'abord le fichier à modifier.")
+        return jsonify(damos_bib.proposer_places(projet, cible, resultats, i))
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/carte/<int:i>/essai")
+def damos_essai(ident, i):
+    """La carte lue à une adresse du fichier, sans rien fixer."""
+    try:
+        projet, cible, resultats = _damos_contexte(ident, request.args.get("cible") or "")
+        if cible is None:
+            raise damos_bib.ErreurDamos("Dépose d'abord le fichier à modifier.")
+        adresse = _adresse_dite(request.args.get("adresse"))
+        if adresse is None:
+            raise ValueError
+        return _damos_json(damos_bib.essai_place(projet, cible, resultats, i, adresse, _adresse_dite(request.args.get("x")),
+                                                 _adresse_dite(request.args.get("y"))))
+    except ValueError:
+        return jsonify({"error": "Adresse illisible : tape-la en hexadécimal (0x7362F0) ou en décimal."}), 400
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/carte/<int:i>/recaler", methods=["POST"])
+def damos_recaler(ident, i):
+    """Fixe à la main la place d'une carte dans le fichier à modifier (adresse absente : retire le recalage)."""
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    sha = request.args.get("cible") or ""
+    try:
+        adresse = _adresse_dite(b.get("adresse"))
+        projet, cible, resultats = damos_bib.recaler(DATA_DIR, ident, sha, i, adresse, _adresse_dite(b.get("x")), _adresse_dite(b.get("y")))
+    except ValueError:
+        return jsonify({"error": "Adresse illisible : tape-la en hexadécimal (0x7362F0) ou en décimal."}), 400
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+    from matcher import damos as recherche
+    modifs = damos_bib.lire_modifs(DATA_DIR, ident, sha)
+    return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "carte": projet["cartes"][i]["nom"],
+                    "fixee": adresse is not None, "adresse": resultats[i].get("adresse"),
+                    "ligne": damos_bib.lignes(projet, resultats, modifs, cible)[i], "bilan": recherche.bilan(resultats),
+                    "detail": damos_bib.detail(projet, i, cible, resultats, modifs)})
 
 
 # --- ce que la base de solutions apprend à un Damos (PC de l'atelier : la base ne va pas en ligne) ---

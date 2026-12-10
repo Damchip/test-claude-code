@@ -229,7 +229,7 @@ def charger(data_dir, ident):
 
 def supprimer(data_dir, ident):
     fiche(data_dir, ident)
-    for ext in (".meta.json", ".json.gz", ".bin.gz", ".empreinte.json", ".appris.json"):
+    for ext in (".meta.json", ".json.gz", ".bin.gz", ".empreinte.json", ".appris.json", ".recalages.json"):
         try:
             os.remove(_chemin(data_dir, ident, ext))
         except OSError:
@@ -388,8 +388,8 @@ def lire_cible(data_dir, sha):
         raise ErreurDamos("Fichier à modifier introuvable (gardé 48 h) : dépose-le de nouveau.")
 
 
-def analyser(data_dir, ident, sha):
-    """Cherche les cartes du Damos dans le fichier déposé. Renvoie (projet, cible, résultats) ; le résultat est gardé."""
+def _rechercher(data_dir, ident, sha):
+    """La recherche seule, sans les recalages à la main. Renvoie (projet, cible, résultats) ; le résultat est gardé."""
     projet, cible = charger(data_dir, ident), lire_cible(data_dir, sha)
     chemin = os.path.join(_dossier(data_dir, "cibles"), f"{sha}.{ident}.json.gz")
     try:
@@ -402,6 +402,233 @@ def analyser(data_dir, ident, sha):
     resultats = damos.retrouver(projet, cible)
     _ecrire(chemin, gzip.compress(json.dumps({"version": VERSION_RESULTAT, "resultats": resultats}).encode("utf-8"), 6))
     return projet, cible, resultats
+
+
+def analyser(data_dir, ident, sha):
+    """Cherche les cartes du Damos dans le fichier déposé. Renvoie (projet, cible, résultats) ; le résultat est gardé.
+
+    Les cartes recalées à la main (voir recaler) prennent l'adresse fixée : leur résultat porte « manuel »."""
+    projet, cible, resultats = _rechercher(data_dir, ident, sha)
+    return projet, cible, _avec_recalages(data_dir, ident, projet, sha, cible, resultats)
+
+
+# --- recaler une carte à la main ---------------------------------------------------------------------
+# Une carte introuvable, ou dont la position n'est que déduite, peut être placée à la main. L'adresse est retenue pour
+# ce fichier, et pour tout fichier du même logiciel : même taille, et au même endroit soit les mêmes octets, soit les
+# mêmes voisins (une carte déjà retouchée garde ses voisins).
+
+RECALAGES_MAX = 5000
+VOISINS = 16                  # octets retenus avant et après la carte, pour reconnaître le même logiciel
+FENETRE_PLACES = 16384        # on propose des places jusqu'à cette distance de la place supposée
+ECHANTILLON_PLACES = 24       # cellules comparées par place essayée
+
+
+def lire_recalages(data_dir, ident):
+    try:
+        with open(_chemin(data_dir, ident, ".recalages.json"), encoding="utf-8") as fh:
+            liste = json.load(fh)
+        return [e for e in liste if isinstance(e, dict) and isinstance(e.get("i"), int) and isinstance(e.get("adresse"), int)]
+    except (OSError, ValueError):
+        return []
+
+
+def _octets_carte(c):
+    return c["cols"] * c["rows"] * c["taille"]
+
+
+def _signature_place(c, cible, adresse):
+    n = _octets_carte(c)
+    return {"octets": hashlib.sha1(cible[adresse:adresse + n]).hexdigest(),
+            "avant": cible[max(0, adresse - VOISINS):adresse].hex(), "apres": cible[adresse + n:adresse + n + VOISINS].hex()}
+
+
+def _meme_logiciel(e, c, cible):
+    """Le recalage e, fixé sur un autre fichier, vaut-il pour celui-ci ?"""
+    a = e["adresse"]
+    if len(cible) != e.get("taille") or a + _octets_carte(c) > len(cible):
+        return False
+    s = _signature_place(c, cible, a)
+    if s["octets"] == e.get("octets"):
+        return True
+    voisins = bytes.fromhex(s["avant"] + s["apres"])
+    return (s["avant"], s["apres"]) == (e.get("avant"), e.get("apres")) and len(voisins) == 2 * VOISINS and len(set(voisins)) >= 4
+
+
+def _avec_recalages(data_dir, ident, projet, sha, cible, resultats):
+    liste = lire_recalages(data_dir, ident)
+    if not liste:
+        return resultats
+    choisis = {}
+    for e in liste:                                                    # ceux de ce fichier d'abord, puis ceux du même logiciel
+        i = e["i"]
+        if not (0 <= i < len(projet["cartes"])) or projet["cartes"][i]["nom"] != e.get("nom"):
+            continue
+        c = projet["cartes"][i]
+        if e.get("sha") == sha and e["adresse"] + _octets_carte(c) <= len(cible):
+            choisis[i] = e
+        elif i not in choisis and _meme_logiciel(e, c, cible):
+            choisis[i] = dict(e, repris=True)
+    if not choisis:
+        return resultats
+    source, out = projet["binaire"], list(resultats)
+    for i, e in choisis.items():
+        c, n = projet["cartes"][i], _octets_carte(projet["cartes"][i])
+        differe = source[c["adresse"]:c["adresse"] + n] != cible[e["adresse"]:e["adresse"] + n]
+        r = {"adresse": e["adresse"], "statut": damos.MODIFIEE if differe else damos.IDENTIQUE, "confiance": 100,
+             "modifiee": differe, "manuel": True, "repris": bool(e.get("repris"))}
+        for cle, points in (("x", c["cols"]), ("y", c["rows"])):
+            axe = c.get(cle)
+            if not axe or "adresse" not in axe:
+                continue
+            a, m = e.get(cle), points * axe["taille"]
+            if isinstance(a, int) and 0 <= a and a + m <= len(cible):
+                pareil = source[axe["adresse"]:axe["adresse"] + m] == cible[a:a + m]
+                r[cle] = {"adresse": a, "statut": damos.IDENTIQUE if pareil else damos.MODIFIEE, "manuel": True}
+            elif cle in resultats[i]:
+                r[cle] = resultats[i][cle]
+        out[i] = r
+    return out
+
+
+def place_supposee(projet, resultats, i):
+    """Où la carte i devrait se trouver d'après ses voisines retrouvées : (adresse supposée ou None, début et fin de
+    la zone où la chercher). Une position déduite est sa propre place supposée."""
+    c, n = projet["cartes"][i], _octets_carte(projet["cartes"][i])
+    surs = sorted((x["adresse"], k) for k, x in enumerate(projet["cartes"])
+                  if k != i and resultats[k].get("adresse") is not None and resultats[k]["statut"] != damos.DEDUITE)
+    rang = bisect.bisect_left(surs, (c["adresse"], -1))
+    avant = surs[rang - 1][1] if rang else None
+    apres = surs[rang][1] if rang < len(surs) else None
+    decalage = lambda k: resultats[k]["adresse"] - projet["cartes"][k]["adresse"]
+    if resultats[i].get("adresse") is not None:
+        supposee = resultats[i]["adresse"]
+    elif avant is not None or apres is not None:
+        supposee = c["adresse"] + decalage(avant if avant is not None else apres)
+    else:
+        return None, 0, 0
+    debut = resultats[avant]["adresse"] + _octets_carte(projet["cartes"][avant]) if avant is not None else supposee - FENETRE_PLACES
+    fin = resultats[apres]["adresse"] if apres is not None else supposee + n + FENETRE_PLACES
+    if debut > supposee or fin < supposee + n:                         # les voisines ne l'encadrent pas : on cherche autour
+        debut, fin = supposee - FENETRE_PLACES, supposee + n + FENETRE_PLACES
+    return supposee, max(debut, supposee - FENETRE_PLACES, 0), min(fin, supposee + n + FENETRE_PLACES)
+
+
+def _ressemblance(u, v):
+    """(cellules égales, coefficient de corrélation ou None) entre deux suites de valeurs brutes."""
+    paires = [(p, q) for p, q in zip(u, v) if p is not None and q is not None]
+    egales = sum(1 for p, q in paires if p == q)
+    if len(paires) < 3:
+        return egales, None
+    mu, mv = sum(p for p, _ in paires) / len(paires), sum(q for _, q in paires) / len(paires)
+    su, sv = sum((p - mu) ** 2 for p, _ in paires), sum((q - mv) ** 2 for _, q in paires)
+    if not su or not sv:
+        return egales, None
+    return egales, sum((p - mu) * (q - mv) for p, q in paires) / math.sqrt(su * sv)
+
+
+def essai_place(projet, cible, resultats, i, adresse, x=None, y=None):
+    """La carte i lue à cette adresse du fichier, sans rien fixer : ses valeurs, et à quel point elles ressemblent à
+    celles du Damos. x, y : adresses à essayer pour ses axes (sinon celles déjà retrouvées).
+
+    Renvoie {adresse, hors (elle déborde du fichier), z, x, y, egales, total, correlation, chevauche: [{i, nom}]}."""
+    if not 0 <= i < len(projet["cartes"]):
+        raise ErreurDamos("Carte introuvable.")
+    c = projet["cartes"][i]
+    n, gros = _octets_carte(c), projet["gros_boutiste"]
+    if not isinstance(adresse, int) or isinstance(adresse, bool):
+        raise ErreurDamos("Adresse illisible.")
+    if adresse < 0 or adresse + n > len(cible):
+        return {"adresse": adresse, "hors": True, "total": c["cols"] * c["rows"]}
+    r = {"adresse": adresse}
+    for cle, a, points in (("x", x, c["cols"]), ("y", y, c["rows"])):
+        axe = c.get(cle)
+        if axe and "adresse" in axe:
+            a = a if isinstance(a, int) and not isinstance(a, bool) else (resultats[i].get(cle) or {}).get("adresse")
+            if a is not None and 0 <= a and a + points * axe["taille"] <= len(cible):
+                r[cle] = {"adresse": a}
+    v = damos.valeurs_carte(projet, c, cible, r)
+    egales, correlation = _ressemblance(damos._brutes(c, projet["binaire"], c["adresse"], gros) or [],
+                                        damos._brutes(c, cible, adresse, gros) or [])
+    chevauche = []
+    for k, (autre, ra) in enumerate(zip(projet["cartes"], resultats)):
+        a = ra.get("adresse")
+        if k != i and a is not None and ra["statut"] != damos.DEDUITE and a < adresse + n and adresse < a + _octets_carte(autre):
+            chevauche.append({"i": k, "nom": autre["nom"]})
+            if len(chevauche) == 5:
+                break
+    return {"adresse": adresse, "hors": False, "z": v["z_cible"], "x": v["x_cible"], "y": v["y_cible"],
+            "adresse_x": (r.get("x") or {}).get("adresse"), "adresse_y": (r.get("y") or {}).get("adresse"),
+            "egales": egales, "total": c["cols"] * c["rows"], "correlation": _fini(correlation), "chevauche": chevauche}
+
+
+def proposer_places(projet, cible, resultats, i):
+    """Des places possibles pour la carte i autour de sa place supposée : celles où le fichier ressemble le plus aux
+    valeurs du Damos. Renvoie {supposee, debut, fin, places: [{adresse, egales, total, correlation}]} — cinq au plus,
+    la plus ressemblante d'abord ; aucune pour une valeur seule, un masque de bits ou des nombres à virgule."""
+    if not 0 <= i < len(projet["cartes"]):
+        raise ErreurDamos("Carte introuvable.")
+    c = projet["cartes"][i]
+    supposee, debut, fin = place_supposee(projet, resultats, i)
+    out = {"supposee": supposee, "debut": debut, "fin": fin, "places": []}
+    cellules, t = c["cols"] * c["rows"], c["taille"]
+    if supposee is None or cellules < 4 or c.get("masque") or c.get("flottant") or t not in (1, 2, 4):
+        return out
+    gros, ordre = projet["gros_boutiste"], "big" if projet["gros_boutiste"] else "little"
+    reference = damos._brutes(c, projet["binaire"], c["adresse"], gros) or []
+    rangs = sorted({round(k * (cellules - 1) / (min(cellules, ECHANTILLON_PLACES) - 1)) for k in range(min(cellules, ECHANTILLON_PLACES))})
+    ref = [reference[k] for k in rangs]
+    if len(set(ref)) < 2:
+        return out                                                     # carte plate : rien ne la distingue d'une autre
+    signe, n = c["signe"], cellules * t
+    meilleures = []
+    for a in range(debut, min(fin, len(cible)) - n + 1):
+        lues = [int.from_bytes(cible[a + k * t:a + k * t + t], ordre, signed=signe) for k in rangs]
+        egales, corr = _ressemblance(ref, lues)
+        note = egales / len(rangs) + (max(corr, 0) if corr is not None else 0)
+        if egales * 3 >= len(rangs) or (corr is not None and corr >= 0.9):
+            meilleures.append((note, a))
+    meilleures.sort(key=lambda m: (-m[0], abs(m[1] - supposee)))
+    for _, a in meilleures:
+        if all(abs(a - p["adresse"]) >= n for p in out["places"]):     # pas deux fois la même place à un octet près
+            e = essai_place(projet, cible, resultats, i, a)
+            out["places"].append({k: e[k] for k in ("adresse", "egales", "total", "correlation")})
+            if len(out["places"]) == 5:
+                break
+    return out
+
+
+def recaler(data_dir, ident, sha, i, adresse, x=None, y=None):
+    """Fixe à la main l'adresse de la carte i dans le fichier déposé (et, si on les donne, celles de ses axes).
+    adresse None : retire le recalage, la carte reprend le résultat de la recherche.
+
+    Refusé si la carte porte des retouches : elles sont rangées par adresse et resteraient à l'ancienne place.
+    Renvoie (projet, cible, résultats) à jour. Lève ErreurDamos (message lisible)."""
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(projet["cartes"]):
+        raise ErreurDamos("Carte introuvable.")
+    c = projet["cartes"][i]
+    if retouches_par_carte(projet, resultats, lire_modifs(data_dir, ident, sha), cible).get(i):
+        raise ErreurDamos("Cette carte porte des retouches : annule-les avant de changer sa place.")
+    liste = lire_recalages(data_dir, ident)
+    actuel = resultats[i] if resultats[i].get("manuel") else None
+    # on retire le recalage qui vaut pour ce fichier : le sien, ou celui repris d'un fichier du même logiciel
+    liste = [e for e in liste if not (e["i"] == i and (e.get("sha") == sha or (actuel and actuel.get("repris") and e["adresse"] == actuel["adresse"])))]
+    if adresse is not None:
+        if isinstance(adresse, bool) or not isinstance(adresse, int) or adresse < 0 or adresse + _octets_carte(c) > len(cible):
+            raise ErreurDamos("Cette adresse sort du fichier.")
+        e = {"i": i, "nom": c["nom"], "adresse": adresse, "sha": sha, "taille": len(cible), "le": int(time.time())} | _signature_place(c, cible, adresse)
+        for cle, a, points in (("x", x, c["cols"]), ("y", y, c["rows"])):
+            axe = c.get(cle)
+            if a is None or not axe or "adresse" not in axe:
+                continue
+            if isinstance(a, bool) or not isinstance(a, int) or a < 0 or a + points * axe["taille"] > len(cible):
+                raise ErreurDamos(f"L'adresse de l'axe {cle.upper()} sort du fichier.")
+            e[cle] = a
+        liste.append(e)
+        if len(liste) > RECALAGES_MAX:
+            raise ErreurDamos("Trop de cartes recalées à la main pour ce Damos.")
+    _ecrire(_chemin(data_dir, ident, ".recalages.json"), json.dumps(liste).encode("utf-8"))
+    return analyser(data_dir, ident, sha)
 
 
 # --- comparer deux fichiers avec les noms du Damos --------------------------------------------------
@@ -748,13 +975,14 @@ def reporter(data_dir, ident, sha, sha_ori, sha_mod, indices, mode=MODE_PROPOSE,
 # --- ce que l'interface affiche --------------------------------------------------------------------
 
 COLONNES = ("i", "nom", "desc", "type", "cols", "rows", "unite", "dossiers", "adresse_damos", "adresse", "statut",
-            "confiance", "modifiee", "axes", "octets", "retouches")
+            "confiance", "modifiee", "axes", "octets", "retouches", "manuel")
 
 
 def lignes(projet, resultats=None, modifs=None, cible=None):
     """Une ligne par carte, dans l'ordre de COLONNES. Sans résultats : le Damos seul (pas de fichier à modifier).
 
     retouches : nombre de cellules de la carte retouchées dans l'éditeur (modifs : ce que rend lire_modifs).
+    manuel : voir _manuel (place fixée à la main).
 
     axes : « ok », « partiel » (un axe au moins non retrouvé) ou « » (pas d'axe dans le binaire).
     octets : place occupée dans le binaire (pour retrouver la carte qui contient une adresse)."""
@@ -769,8 +997,14 @@ def lignes(projet, resultats=None, modifs=None, cible=None):
                 axes = "partiel" if damos.INTROUVABLE in etats else "ok"
         out.append([i, c["nom"], c["desc"], c["type"], c["cols"], c["rows"], c["unite"], c["dossiers"], c["adresse"],
                     r["adresse"] if r else None, r["statut"] if r else "", r["confiance"] if r else 0,
-                    bool(r and r["modifiee"]), axes, c["cols"] * c["rows"] * c["taille"], retouches.get(i, 0)])
+                    bool(r and r["modifiee"]), axes, c["cols"] * c["rows"] * c["taille"], retouches.get(i, 0),
+                    _manuel(r)])
     return out
+
+
+def _manuel(r):
+    """0 : place trouvée par la recherche ; 1 : fixée à la main sur ce fichier ; 2 : reprise d'un fichier du même logiciel."""
+    return 0 if not r or not r.get("manuel") else 2 if r.get("repris") else 1
 
 
 def _nom_dossier(projet, d):
@@ -831,7 +1065,7 @@ def detail(projet, i, cible=None, resultats=None, modifs=None, autre=None, resul
             "confiance": r["confiance"] if r else 0, "modifiee": bool(r and r["modifiee"]),
             "axes": axes, "valeurs": v, "gros_boutiste": projet["gros_boutiste"],
             "flottant": bool(c.get("flottant")), "masque": c.get("masque", 0), "par_colonnes": bool(c.get("par_colonnes")),
-            "retouches": retouches, "mini": mini, "maxi": maxi, "pas": _fini(abs(c["facteur"]))}
+            "retouches": retouches, "mini": mini, "maxi": maxi, "pas": _fini(abs(c["facteur"])), "manuel": _manuel(r)}
 
 
 # --- éditeur : retouches du fichier à modifier -----------------------------------------------------

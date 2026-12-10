@@ -482,6 +482,27 @@ Seules les fiches des prestations du catalogue sont lues : **Stage 1, E85 / Flex
 qui en mêle une autre est laissée de côté, en entier. Une fiche dont le fichier a changé depuis est réapprise à la
 recherche suivante. *Oublier* retire ce qu'une fiche a appris, sans toucher à la base.
 
+### Recaler une carte à la main
+
+Pour une carte *introuvable*, à la *position déduite*, ou mal placée : ouvre-la, puis *Recaler cette carte à la main*
+(ouvert d'office quand la carte n'est pas retrouvée).
+
+- **Essayer** : tape une adresse de ton fichier (hexadécimal ; une adresse comme dans WinOLS est comprise, la base
+  est retirée). Les valeurs s'affichent telles qu'elles seraient lues là, les cellules qui diffèrent du Damos
+  encadrées, avec le nombre de cellules identiques et une note de ressemblance (1 = même forme).
+- **◀ octet / cellule / ligne ▶** décalent l'adresse pas à pas.
+- **Proposer des places** : l'outil dit où la carte devrait être d'après ses voisines retrouvées, et cherche autour
+  (16 Ko au plus) les places dont les valeurs ressemblent le plus au Damos. Rien n'est proposé pour une valeur seule,
+  une carte plate, un masque de bits ou des nombres à virgule : là, il faut taper l'adresse.
+- **Fixer cette adresse** : la carte devient *identique* ou *valeurs différentes*, avec la pastille *à la main*, et
+  peut être retouchée et exportée. Les adresses des axes se fixent de la même façon si besoin.
+- La place est **retenue pour ce fichier et pour les fichiers du même logiciel** : même taille, et au même endroit
+  soit les mêmes octets, soit les mêmes voisins (une carte déjà retouchée garde ses voisins).
+- *Retirer le recalage* rend à la carte le résultat de la recherche. Une carte qui porte des retouches ne se déplace
+  pas : annule-les d'abord. Filtre *Recalées à la main* dans la liste ; chaque recalage est noté au journal.
+
+L'outil alerte si la place essayée chevauche une carte déjà retrouvée, ou sort du fichier.
+
 ### Exporter le Damos recalé (A2L)
 
 Sous les filtres, *Exporter le Damos recalé (A2L)* écrit une description A2L des cartes **aux adresses où elles ont

@@ -3,6 +3,17 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.79.0
+**Onglet Damos : recaler une carte à la main**
+- *Recaler cette carte à la main*, dans la fiche d'une carte : l'essayer à une adresse du fichier (valeurs lues là,
+  cellules différentes du Damos encadrées, ressemblance), la décaler d'un octet, d'une cellule ou d'une ligne.
+- *Proposer des places* : place supposée d'après les cartes voisines, et places du voisinage qui ressemblent le plus
+  aux valeurs du Damos.
+- *Fixer cette adresse* (et celles des axes si besoin) : la carte devient retouchable et exportable, pastille
+  « à la main », filtre *Recalées à la main*.
+- La place est retenue pour ce fichier et reprise d'office sur les fichiers du même logiciel.
+- Garde-fous : alerte de chevauchement, adresse hors du fichier refusée, carte retouchée non déplaçable. Journal.
+
 ## v1.78.0
 **Onglet Damos : exporter le Damos recalé en A2L**
 - *Exporter le Damos recalé (A2L)* : les cartes du Damos décrites aux adresses où elles ont été retrouvées dans ton

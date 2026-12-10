@@ -588,6 +588,15 @@ table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
 .dm-appris{white-space:nowrap}
 .dm-export{margin:-2px 0 8px;gap:10px;align-items:center;font-size:13px}
 .dm-export.hidden{display:none}
+.dm-recal{margin:12px 0 0;padding:8px 12px;border:1px dashed var(--line);border-radius:10px;font-size:13px}
+.dm-recal summary{cursor:pointer;color:var(--muted)}
+.dm-rc-ligne{margin:8px 0 6px;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.dm-rc-pas{display:inline-flex;gap:4px;flex-wrap:wrap}
+.dm-rc-places{margin:6px 0;line-height:1.8}
+.dm-rc-places a{color:inherit;font-family:ui-monospace,Menlo,Consolas,monospace}
+.dm-rc-essai{margin:6px 0;line-height:1.7}
+.dm-rc-table{max-height:30vh;margin:4px 0}
+.dm-rc-alerte{color:var(--danger,#e5484d)}
 .dm-valeurs td.dm-autre{outline:2px solid #5aa9ff;outline-offset:-2px}
 .dm-trouves{margin:4px 0 8px;font-size:13px;line-height:2}
 .dm-trouves:empty{display:none}
