@@ -52,7 +52,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.79.0"
+APP_VERSION = "1.80.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -218,7 +218,7 @@ JOURNAL_ACTIONS = {
     "clients_supprimer": "Suppression de compte (RGPD)", "clients_niveau": "Niveau client",
     "clients_mdp": "Mot de passe client modifié",
     "damos_importer": "Damos importé", "damos_supprimer": "Damos supprimé", "damos_reglage": "Damos en ligne (réglage)",
-    "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main",
+    "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main", "damos_controler": "Damos : contrôle avant envoi",
     "fs_reglages_set": "Réglages fileservice", "clients_smtp_set": "Réglages e-mail",
     "equipe_creer": "Compte atelier créé", "equipe_modifier": "Compte atelier modifié",
     "passerelle_livrer": "Livraison (PC atelier)", "passerelle_statut": "Changement de statut (PC atelier)",
@@ -259,7 +259,7 @@ def _journaliser(resp):
                                              request.form.get("note")) if x)
         if ep == "clients_mdp":
             detail = (resp.get_json(silent=True) or {}).get("email") or ""
-        if ep in ("damos_importer", "damos_supprimer", "damos_preparer", "damos_reporter", "damos_recaler"):
+        if ep in ("damos_importer", "damos_supprimer", "damos_preparer", "damos_reporter", "damos_recaler", "damos_controler"):
             cible = (resp.get_json(silent=True) or {}).get("titre") or ""
         if ep == "damos_preparer":
             r = resp.get_json(silent=True) or {}
@@ -272,6 +272,9 @@ def _journaliser(resp):
                 else "façons " + ", ".join(f"« {k} » ×{n}" for k, n in sorted(facons.items())))
             if r.get("relues"):
                 detail += f" · {r['relues']} relue(s) sur les axes du fichier"
+        if ep == "damos_controler":
+            r = resp.get_json(silent=True) or {}
+            detail = f"{len(r.get('cartes') or [])} carte(s) · {r.get('alertes')} alerte(s) · {r.get('attentions')} point(s) à regarder" + (" · fichier comparé" if r.get("source") == "autre" else "")
         if ep == "damos_recaler":
             r = resp.get_json(silent=True) or {}
             detail = f"{r.get('carte')} · " + (f"fixée à 0x{r.get('adresse'):X}" if r.get("fixee") and isinstance(r.get("adresse"), int) else "recalage retiré")
@@ -3313,6 +3316,20 @@ def damos_reporter(ident):
         return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "modifs": _damos_modifs(ident, sha)} | fait)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/controle", methods=["POST"])
+def damos_controler(ident):
+    """Contrôle avant envoi : les retouches de l'éditeur, ou (autre=) un fichier retouché ailleurs comparé au fichier déposé."""
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    try:
+        d = damos_bib.controler(DATA_DIR, ident, request.args.get("cible") or "", request.args.get("autre") or None,
+                                re.split(r"[\\/]", str(b.get("nom") or ""))[-1][:200], re.split(r"[\\/]", str(b.get("nom_autre") or ""))[-1][:200])
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"]} | d)      # en clair : le journal le relit
 
 
 # --- recaler une carte à la main --------------------------------------------------------------------

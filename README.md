@@ -482,6 +482,31 @@ Seules les fiches des prestations du catalogue sont lues : **Stage 1, E85 / Flex
 qui en mêle une autre est laissée de côté, en entier. Une fiche dont le fichier a changé depuis est réapprise à la
 recherche suivante. *Oublier* retire ce qu'une fiche a appris, sans toucher à la base.
 
+### Contrôle avant envoi
+
+*Contrôler avant envoi*, dans le bandeau des retouches, passe en revue ce que tu t'apprêtes à envoyer :
+
+| Point | Ce qui est regardé |
+|---|---|
+| Axes | un axe modifié est signalé ; un axe qui n'est **plus croissant** est une alerte |
+| Valeurs à la limite | cellules retouchées à la plus petite ou la plus grande valeur que la cellule peut contenir |
+| Écarts forts | cellules qui changent de plus de 50 % (hors valeurs tout près de zéro) |
+| Changement de signe | cellules passées de l'autre côté de zéro |
+| Cartes qui se chevauchent | une cellule retouchée appartient aussi à une autre carte (la même table sous un autre nom ne compte pas) |
+| Positions non prouvées | cartes retouchées à une position déduite ou fixée à la main |
+| Octets hors des cartes | octets changés ailleurs que dans les cartes retrouvées, avec leurs adresses |
+| Checksums | l'état relevé à la préparation du fichier ; « non préparé » tant que tu n'as pas cliqué *Préparer* |
+
+Chaque point sort *sans remarque*, *à regarder* ou *alerte*, puis vient le tableau des cartes retouchées (cellules,
+écart, pourcentage, valeurs après). *Copier le résumé* ou *Télécharger le résumé (.txt)* donne le texte à joindre au
+dossier. Le contrôle est noté au journal avec son verdict.
+
+**Un fichier retouché ailleurs** (WinOLS, un autre préparateur) se contrôle de la même façon : compare-le au fichier
+déposé (*Comparer avec un autre fichier*), puis *Contrôler ce fichier*. Ses checksums sont alors vérifiés : s'ils ne
+tombent pas juste, c'est une alerte ; si leur schéma n'est pas reconnu, c'est dit.
+
+Le contrôle ne dit pas si le réglage est bon pour le moteur : il relève ce qui mérite un second regard avant l'envoi.
+
 ### Recaler une carte à la main
 
 Pour une carte *introuvable*, à la *position déduite*, ou mal placée : ouvre-la, puis *Recaler cette carte à la main*

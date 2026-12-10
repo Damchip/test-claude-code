@@ -680,6 +680,7 @@
         <div id="dm_comparer_row" class="patch-row dm-comparer hidden">
           <label>Comparer avec un autre fichier (ton fichier modifié, par exemple) <input type="file" id="dm_autre"></label>
           <button id="dm_comparer" class="ghost" type="button">Comparer</button>
+          <button id="dm_ctl_autre" class="ghost sm hidden" type="button" title="Axes, valeurs en butée, octets changés hors des cartes, checksums : le contrôle avant envoi, appliqué à ce second fichier">Contrôler ce fichier</button>
           <button id="dm_comparer_fin" class="ghost sm hidden" type="button">Arrêter la comparaison</button>
           <span id="dm_comparer_out" class="muted small"></span>
         </div>
@@ -707,6 +708,7 @@
           <div id="dm_appris_bilan"></div>
         </details>
         <div id="dm_modifs" class="dm-modifs hidden"></div>
+        <div id="dm_controle" class="dm-controle hidden"></div>
         <div id="dm_filtres" class="patch-row dm-filtres hidden">
           <input type="search" id="dm_q" placeholder="Chercher : nom, description (plusieurs mots : advance lambda) ou adresse, même incomplète (F362F0, f362, 0x7362F0)" autocomplete="off">
           <label>Type <select id="dm_type">

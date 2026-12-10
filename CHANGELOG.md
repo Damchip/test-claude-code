@@ -3,6 +3,16 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.80.0
+**Onglet Damos : contrôle avant envoi**
+- *Contrôler avant envoi* : axes (modifiés, ou plus croissants), valeurs en butée, écarts de plus de 50 %, changements
+  de signe, cartes qui se chevauchent, positions non prouvées, octets changés hors des cartes, état des checksums.
+- Chaque point sort « sans remarque », « à regarder » ou « alerte » ; tableau des cartes retouchées.
+- **Résumé pour le dossier** : à copier, ou à télécharger en .txt.
+- *Contrôler ce fichier* : le même contrôle pour un fichier retouché ailleurs, comparé au fichier déposé, checksums
+  compris.
+- La préparation du fichier retient l'état des checksums ; une retouche de plus la rend périmée. Journal.
+
 ## v1.79.0
 **Onglet Damos : recaler une carte à la main**
 - *Recaler cette carte à la main*, dans la fiche d'une carte : l'essayer à une adresse du fichier (valeurs lues là,

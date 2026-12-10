@@ -4598,7 +4598,7 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null };
 const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15, manuel: 16 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
@@ -4710,7 +4710,7 @@ async function loadDamos(garder) {
 
 async function dmChoisir() {
   DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.modifs = null; DM.prepare = null; DM.sel = null;
-  DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.appris = null; DM.apprisTrouvees = null; dmBandeau(); dmComparaison();
+  DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.appris = null; DM.apprisTrouvees = null; DM.controle = null; dmControleAfficher(); dmBandeau(); dmComparaison();
   $("#dm_appris_out").textContent = ""; $("#dm_appris_lancer").classList.add("hidden");
   $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
   $("#dm_seul").classList.add("hidden");
@@ -5105,7 +5105,7 @@ async function dmAnalyser(fd) {
   try {
     const d = await dmJSON(`/damos/${DM.id}/analyser`, { method: "POST", body: fd });
     DM.cible = d.cible; DM.carte = null; $("#dm_detail").innerHTML = ""; $("#dm_out").textContent = "";
-    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; DM.report = null; dmBandeau(); dmComparaison();
+    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.controle = null; dmControleAfficher(); dmBandeau(); dmComparaison();
     $("#dm_seul").classList.remove("hidden");
     dmAfficher(d);
   } catch (e) { $("#dm_out").textContent = e.message; }
@@ -5118,6 +5118,8 @@ function dmComparaison() {
   $("#dm_report_bloc").classList.toggle("hidden", !DM.cible);
   if (!DM.cible || !DM.report) { DM.report = null; $("#dm_rep_plan").innerHTML = ""; $("#dm_rep_out").textContent = ""; }
   $("#dm_comparer_fin").classList.toggle("hidden", !DM.autre);
+  $("#dm_ctl_autre").classList.toggle("hidden", !DM.autre);
+  if (DM.controle && (!DM.cible || (DM.controle.source === "autre" && !DM.autre))) { DM.controle = null; dmControleAfficher(); }
   dmApprisAfficher();                                   // « Reporter ce travail » n'est offert qu'avec un fichier à modifier
   const out = $("#dm_comparer_out");
   if (!DM.autre) { out.textContent = ""; return; }
@@ -5256,6 +5258,7 @@ async function dmRetoucher(op) {
 
 /* Après une retouche ou une annulation : la fiche, le compteur de la liste et le bandeau suivent. */
 function dmApresRetouche(d) {
+  if (DM.controle && DM.controle.source === "retouches") { DM.controle = null; dmControleAfficher(); }      // il ne décrit plus les retouches
   DM.modifs = d.modifs; DM.prepare = null;
   for (const l of DM.lignes) l[DM_C.retouches] = 0;
   for (const m of d.modifs.cartes) if (DM.lignes[m.i]) DM.lignes[m.i][DM_C.retouches] = m.cellules;
@@ -5274,6 +5277,45 @@ function dmApresRetouche(d) {
 }
 
 /* Bandeau des retouches : ce qui a été modifié, préparation et téléchargement du fichier. */
+/* ----- Contrôle avant envoi : ce que les retouches (ou un fichier retouché ailleurs) ont de remarquable ----- */
+const DM_NIVEAUX = { ok: ["ok", "sans remarque"], attention: ["warn", "à regarder"], alerte: ["danger", "alerte"] };
+
+async function dmControler(autre) {
+  const el = $("#dm_controle");
+  el.classList.remove("hidden");
+  el.innerHTML = `<span class="muted small">Contrôle${autre ? " du second fichier (checksums compris : jusqu'à une demi-minute)" : ""}…</span>`;
+  try {
+    DM.controle = await postJSON(`/damos/${DM.id}/controle?cible=${DM.cible.sha}` + (autre ? `&autre=${DM.autre.sha}` : ""), { nom: DM.cible.nom, nom_autre: autre ? DM.autre.nom : "" });
+    dmControleAfficher();
+  } catch (e) { DM.controle = null; el.innerHTML = `<span class="muted small">${esc(e.message)}</span> <button type="button" class="ghost sm" id="dm_ctl_fermer">Fermer</button>`; }
+}
+
+function dmControleAfficher() {
+  const d = DM.controle, el = $("#dm_controle");
+  el.classList.toggle("hidden", !d);
+  if (!d) { el.innerHTML = ""; return; }
+  const verdict = d.alertes ? ["danger", `${d.alertes} alerte${d.alertes > 1 ? "s" : ""}`] : d.attentions ? ["warn", `${d.attentions} point${d.attentions > 1 ? "s" : ""} à regarder`] : ["ok", "rien à signaler"];
+  const ordre = { alerte: 0, attention: 1, ok: 2 };
+  const ecart = c => (c.ecart_min === c.ecart_max ? dmSigne(c.ecart_min) : `${dmSigne(c.ecart_min)} à ${dmSigne(c.ecart_max)}`) + (c.unite ? " " + esc(c.unite) : "")
+    + (c.pct_min == null ? "" : ` <span class="muted small">(${dmPct(c.pct_min) === dmPct(c.pct_max) ? dmPct(c.pct_min) : `${dmPct(c.pct_min)} à ${dmPct(c.pct_max)}`})</span>`);
+  el.innerHTML = `<div class="dm-ctl-tete"><b>Contrôle avant envoi</b> ${d.source === "autre" ? `— ${esc(DM.autre ? DM.autre.nom : "second fichier")} comparé à ${esc(DM.cible.nom)}` : "— retouches de " + esc(DM.cible.nom)}
+      <span class="badge ${verdict[0]}">${verdict[1]}</span>
+      <button type="button" class="ghost sm" id="dm_ctl_copier">Copier le résumé</button>
+      <button type="button" class="ghost sm" id="dm_ctl_txt">Télécharger le résumé (.txt)</button>
+      <button type="button" class="ghost sm" id="dm_ctl_fermer">Fermer</button> <span id="dm_ctl_out" class="muted small"></span></div>
+    <div class="dm-ctl-points">` + [...d.points].sort((a, b) => ordre[a.niveau] - ordre[b.niveau]).map(x =>
+      `<div><span class="badge ${DM_NIVEAUX[x.niveau][0]}">${DM_NIVEAUX[x.niveau][1]}</span> <b>${esc(x.titre)}</b> — ${esc(x.detail)}</div>`).join("") + `</div>`
+    + (d.cartes.length ? `<details ${d.cartes.length <= 12 ? "open" : ""}><summary class="muted small">Les ${d.cartes.length} carte${d.cartes.length > 1 ? "s" : ""} retouchée${d.cartes.length > 1 ? "s" : ""}</summary>
+      <table class="dm-table dm-rep-table"><thead><tr><th>Carte</th><th>Description</th><th>Cellules</th><th>Écart</th><th>Valeurs après</th><th>Remarques</th></tr></thead><tbody>`
+      + d.cartes.map(c => `<tr><td class="dm-nom"><a href="#" data-ouvrir-carte="${c.i}">${esc(c.nom)}</a></td><td>${esc(c.desc)}</td><td>${c.cellules} / ${c.total}</td>
+        <td class="dm-adr">${ecart(c)}</td><td class="dm-adr">${c.apres_min == null ? "—" : c.apres_min === c.apres_max ? +c.apres_min.toFixed(4) : `${+c.apres_min.toFixed(4)} à ${+c.apres_max.toFixed(4)}`}</td>
+        <td>${[c.a_la_limite ? `<span class="badge warn" title="Cellules à la plus petite ou la plus grande valeur possible">${c.a_la_limite} en butée</span>` : "",
+          c.forts ? `<span class="badge warn">${c.forts} au-delà de 50 %</span>` : "", c.signe ? `<span class="badge warn">${c.signe} changent de signe</span>` : "",
+          c.position === "deduite" ? '<span class="badge">position déduite</span>' : c.position === "manuel" ? '<span class="badge">placée à la main</span>' : "",
+          c.partage.length ? `<span class="badge warn" title="${esc(c.partage.join(", "))}">chevauche ${esc(c.partage[0])}</span>` : ""].filter(Boolean).join(" ")}</td></tr>`).join("")
+      + "</tbody></table></details>" : "");
+}
+
 function dmBandeau() {
   const el = $("#dm_modifs");
   el.classList.toggle("hidden", !DM.cible);
@@ -5289,6 +5331,7 @@ function dmBandeau() {
       ${m.cartes.slice(0, 12).map(x => `<button type="button" class="ghost sm" data-ouvrir="${x.i}" title="${x.cellules} cellule(s)">${esc(x.nom)}</button>`).join(" ")}${m.cartes.length > 12 ? ` <span class="muted small">et ${m.cartes.length - 12} autres (filtre « Retouchées »)</span>` : ""}</div>
     <div class="patch-row">
       <button type="button" id="dm_preparer">Préparer le fichier modifié</button>
+      <button type="button" class="ghost" id="dm_controler" title="Axes, valeurs en butée, écarts forts, octets hors des cartes, checksums — et un résumé pour le dossier">Contrôler avant envoi</button>
       <button type="button" class="ghost sm" id="dm_tout_annuler">Tout annuler</button>
       <span id="dm_prep_out" class="muted small">${p ? "" : "Le fichier d'origine reste intact."}</span>
     </div>
@@ -5476,6 +5519,22 @@ if ($("#dm_sel")) {
     $("#dm_comparer").disabled = false;
   };
   $("#dm_a2l").onclick = dmExporterA2l;
+  $("#dm_ctl_autre").onclick = () => dmControler(true);
+  $("#dm_controle").addEventListener("click", e => {
+    const d = DM.controle;
+    if (e.target.dataset.ouvrirCarte) { e.preventDefault(); dmOuvrir(+e.target.dataset.ouvrirCarte); }
+    else if (e.target.id === "dm_ctl_fermer") { DM.controle = null; dmControleAfficher(); }
+    else if (e.target.id === "dm_ctl_copier" && d) {
+      const fin = t => { $("#dm_ctl_out").textContent = t; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(d.resume).then(() => fin("Résumé copié."), () => fin("Copie refusée par le navigateur."));
+      else fin("Copie indisponible dans ce navigateur.");
+    } else if (e.target.id === "dm_ctl_txt" && d) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["\ufeff" + d.resume.replace(/\n/g, "\r\n")], { type: "text/plain;charset=utf-8" }));
+      a.download = "controle_" + DM.cible.nom.replace(/\.[A-Za-z0-9]{1,8}$/, "").replace(/[^A-Za-z0-9._-]+/g, "_") + ".txt";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    }
+  });
   $("#dm_appris_chercher").onclick = dmApprisChercher;
   $("#dm_appris_lancer").onclick = dmApprisLancer;
   $("#dm_appris_stop").onclick = () => { DM.apprisStop = true; };
@@ -5577,9 +5636,10 @@ if ($("#dm_sel")) {
         if (DM.carte != null) dmOuvrir(DM.carte);
       } catch (err) { $("#dm_prep_out").textContent = err.message; }
     }
+    if (e.target.id === "dm_controler") { dmControler(false); return; }
     if (e.target.id === "dm_preparer") {
       e.target.disabled = true; $("#dm_prep_out").textContent = "Fabrication du fichier et contrôle des checksums… (jusqu'à une demi-minute)";
-      try { DM.prepare = await postJSON(`/damos/${DM.id}/modifs/preparer?cible=${DM.cible.sha}`, {}); dmBandeau(); }
+      try { DM.prepare = await postJSON(`/damos/${DM.id}/modifs/preparer?cible=${DM.cible.sha}`, {}); dmBandeau(); if (DM.controle && DM.controle.source === "retouches") dmControler(false); }
       catch (err) { e.target.disabled = false; $("#dm_prep_out").textContent = err.message; }
     }
   });

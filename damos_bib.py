@@ -236,7 +236,7 @@ def supprimer(data_dir, ident):
             pass
     cibles = _dossier(data_dir, "cibles")
     for f in os.listdir(cibles):
-        if f.endswith((f".{ident}.json.gz", f".{ident}.modifs.json", f".{ident}.modifie.bin")):
+        if f.endswith((f".{ident}.json.gz", f".{ident}.modifs.json", f".{ident}.modifie.bin", f".{ident}.prepare.json")):
             try:
                 os.remove(os.path.join(cibles, f))
             except OSError:
@@ -1118,10 +1118,11 @@ def lire_modifs(data_dir, ident, sha):
 
 def _ecrire_modifs(data_dir, ident, sha, modifs):
     chemin = _chemin_modifs(data_dir, ident, sha)
-    try:
-        os.remove(_chemin_modifs(data_dir, ident, sha, ".modifie.bin"))        # le fichier préparé n'est plus à jour
-    except OSError:
-        pass
+    for ext in (".modifie.bin", ".prepare.json"):                               # le fichier préparé n'est plus à jour
+        try:
+            os.remove(_chemin_modifs(data_dir, ident, sha, ext))
+        except OSError:
+            pass
     if not modifs:
         try:
             os.remove(chemin)
@@ -1304,8 +1305,13 @@ def preparer_fichier(data_dir, ident, sha):
         final = (memoire.ecrire_hex if forme == "hex" else memoire.ecrire_srec)([(a, final[a - base:a - base + n]) for a, n in plages])
     _ecrire(_chemin_modifs(data_dir, ident, sha, ".modifie.bin"), final)
     resume = resume_modifs(projet, resultats, modifs, cible)
-    return {"taille": len(final), "cellules": resume["cellules"], "cartes": len(resume["cartes"]), "forme": forme,
-            "checksum": {"statut": res.get("status", "inconnu"), "note": res.get("note", ""), "pret": bool(res.get("ready"))}}
+    compte_rendu = {"taille": len(final), "cellules": resume["cellules"], "cartes": len(resume["cartes"]), "forme": forme,
+                    "checksum": {"statut": res.get("status", "inconnu"), "note": res.get("note", ""), "pret": bool(res.get("ready"))}}
+    corrige = bytes(res.get("data") or retouche)
+    _ecrire(_chemin_modifs(data_dir, ident, sha, ".prepare.json"), json.dumps(compte_rendu | {
+        "octets_checksum": sum(1 for u, v in zip(retouche, corrige) if u != v) if len(corrige) == len(retouche) and corrige != retouche else 0,
+        "sha_image": hashlib.sha256(corrige if len(corrige) == len(retouche) else retouche).hexdigest()}).encode("utf-8"))
+    return compte_rendu
 
 
 def fichier_modifie(data_dir, ident, sha):
@@ -1315,6 +1321,214 @@ def fichier_modifie(data_dir, ident, sha):
             return fh.read()
     except OSError:
         raise ErreurDamos("Fichier modifié à préparer de nouveau (une retouche a été faite depuis).")
+
+
+# --- contrôle avant envoi ---------------------------------------------------------------------------
+
+SEUIL_ECART_PCT = 50.0        # une cellule qui change de plus que cela est signalée
+CARTES_CITEES = 6             # noms de cartes cités dans une remarque
+
+
+def preparation(data_dir, ident, sha):
+    """Le compte rendu de la dernière préparation du fichier retouché, s'il est encore à jour ; sinon None."""
+    try:
+        with open(_chemin_modifs(data_dir, ident, sha, ".prepare.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError, ErreurDamos):
+        return None
+
+
+def _cites(noms):
+    noms = list(dict.fromkeys(noms))
+    return ", ".join(noms[:CARTES_CITEES]) + (f" et {len(noms) - CARTES_CITEES} autres" if len(noms) > CARTES_CITEES else "")
+
+
+def _pluriel(n, mot, pluriel=None):
+    return f"{n} {mot if n < 2 else pluriel or mot + 's'}"
+
+
+def _controle(projet, resultats, ori, mod):
+    """Ce qui distingue deux images de même découpage (l'ORI et sa version retouchée), carte par carte.
+
+    Renvoie {cartes, axes, octets} — voir controler."""
+    gros = projet["gros_boutiste"]
+    plages = sorted((r["adresse"], r["adresse"] + _octets_carte(c), k) for k, (c, r) in enumerate(zip(projet["cartes"], resultats))
+                    if r.get("adresse") is not None)
+    debuts = [p[0] for p in plages]
+    plus_longue = max((b - a for a, b, _ in plages), default=0)
+    cartes, axes, axes_vus = [], [], set()
+    for i, (c, r) in enumerate(zip(projet["cartes"], resultats)):
+        a = r.get("adresse")
+        if a is None:
+            continue
+        n = _octets_carte(c)
+        for cle, points in (("x", c["cols"]), ("y", c["rows"])):                # un axe rangé dont les octets ont changé
+            axe, ra = c.get(cle), r.get(cle) or {}
+            if not axe or "adresse" not in axe or ra.get("adresse") is None or points < 2:
+                continue
+            aa, m = ra["adresse"], points * axe["taille"]
+            if ori[aa:aa + m] == mod[aa:aa + m] or (aa, m) in axes_vus:
+                continue
+            axes_vus.add((aa, m))
+            avant = damos._axe_valeurs(axe, points, ori, aa, gros)
+            apres = damos._axe_valeurs(axe, points, mod, aa, gros)
+            axes.append({"i": i, "nom": c["nom"], "axe": cle.upper(), "adresse": aa,
+                         "croissant_avant": _croissant(avant), "croissant_apres": _croissant(apres)})
+        if ori[a:a + n] == mod[a:a + n]:
+            continue
+        o, m = _reelles(projet, c, ori, a), _reelles(projet, c, mod, a)
+        change = [(p, q) for p, q in zip(o, m) if p != q]
+        if not change:
+            continue                                                            # un masque de bits : d'autres bits de l'octet ont changé
+        ecarts = [q - p for p, q in change if p is not None and q is not None]
+        avec_pct = _facon_proposee(o, m) == "pct"
+        pct = _pourcentages(o, m) if avec_pct else []
+        grande = max((abs(p) for p in o if p is not None), default=0)
+        mini, maxi = _bornes(c)
+        limites = 0
+        if mini is not None and c["facteur"]:
+            bas, haut = sorted((mini * c["facteur"] + c["decalage"], maxi * c["facteur"] + c["decalage"]))
+            limites = sum(1 for _, q in change if q is not None and (q <= bas or q >= haut))
+        # autres cartes qui occupent les mêmes octets : la même table sous un autre nom (même place, même taille) ne compte pas
+        partage, k = [], bisect.bisect_left(debuts, a - plus_longue)
+        while k < len(plages) and plages[k][0] < a + n:
+            da, db, autre = plages[k]
+            if autre != i and db > a and (da, db) != (a, a + n) and mod[max(a, da):min(a + n, db)] != ori[max(a, da):min(a + n, db)]:
+                partage.append(projet["cartes"][autre]["nom"])
+            k += 1
+        apres = [q for q in m if q is not None]
+        cartes.append({
+            "i": i, "nom": c["nom"], "desc": c["desc"], "unite": c["unite"], "cellules": len(change), "total": c["cols"] * c["rows"],
+            "ecart_min": _fini(min(ecarts)) if ecarts else None, "ecart_max": _fini(max(ecarts)) if ecarts else None,
+            "pct_min": _fini(min(pct)) if pct else None, "pct_max": _fini(max(pct)) if pct else None,
+            "apres_min": _fini(min(apres)) if apres else None, "apres_max": _fini(max(apres)) if apres else None,
+            "a_la_limite": limites,
+            "signe": sum(1 for p, q in change if p is not None and q is not None and p * q < 0),
+            "forts": sum(1 for p, q in change if p is not None and q is not None and abs(p) >= PRES_DE_ZERO * grande and p
+                         and abs(q / p - 1) * 100 > SEUIL_ECART_PCT),
+            "position": "deduite" if r["statut"] == damos.DEDUITE else "manuel" if r.get("manuel") else "",
+            "partage": partage[:CARTES_CITEES]})
+    return {"cartes": cartes, "axes": axes, "octets": _octets_differents(projet, ori, mod, resultats)}
+
+
+def controler(data_dir, ident, sha, sha_autre=None, nom="", nom_autre=""):
+    """Contrôle avant envoi. Sans second fichier : les retouches de l'éditeur (le fichier déposé avec ses retouches).
+    Avec : un fichier retouché ailleurs (sha_autre), comparé au fichier déposé — ils doivent avoir le même découpage.
+
+    Renvoie {source: « retouches » | « autre », cartes: [{i, nom, cellules, total, ecart_min, ecart_max, pct_min,
+    pct_max, apres_min, apres_max, a_la_limite, signe, forts, position, partage}], axes: [{i, nom, axe,
+    croissant_avant, croissant_apres}], octets: {octets_differents, hors_cartes, plages_hors…, checksum},
+    checksum: {statut, note, pret} ou None, points: [{niveau: ok | attention | alerte, titre, detail}],
+    alertes, attentions, resume (texte pour le dossier)}. Lève ErreurDamos (message lisible)."""
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    titre = fiche(data_dir, ident)["titre"]
+    checksum, octets_checksum, prepare = None, 0, None
+    if sha_autre:
+        mod = lire_cible(data_dir, sha_autre)
+        situees = [(r["adresse"], r["adresse"] + _octets_carte(c)) for c, r in zip(projet["cartes"], resultats) if r.get("adresse") is not None]
+        if len(mod) != len(cible) or not situees or not _meme_decoupage(cible, mod, min(x[0] for x in situees), max(x[1] for x in situees)):
+            raise ErreurDamos("Les deux fichiers n'ont pas le même découpage : le second n'est pas la version retouchée du premier.")
+        from matcher import checksum as correcteur
+        try:
+            res = correcteur.apply(mod, projet.get("infos", {}).get("calculateur") or "")
+            statut = res.get("status", "inconnu")
+            if statut == "corrige":                  # l'outil aurait eu des sommes à corriger : celles du fichier ne tombent pas juste
+                checksum = {"statut": "faux", "pret": False, "note": "Les checksums de ce fichier ne tombent pas juste : "
+                            f"{res.get('blocks_corrected') or 'des'} bloc(s) seraient à corriger."}
+            else:
+                checksum = {"statut": statut, "note": res.get("note", ""), "pret": bool(res.get("ready"))}
+        except Exception as e:
+            checksum = {"statut": "inconnu", "note": f"Contrôle des checksums impossible ({e}).", "pret": False}
+    else:
+        modifs = lire_modifs(data_dir, ident, sha)
+        mod = appliquer(cible, modifs)
+        prepare = preparation(data_dir, ident, sha)
+        if prepare:
+            checksum, octets_checksum = prepare["checksum"], prepare.get("octets_checksum", 0)
+    d = _controle(projet, resultats, cible, mod)
+    cartes, axes, octets = d["cartes"], d["axes"], d["octets"]
+    octets["checksum"] = octets_checksum
+    points = []
+
+    def point(niveau, titre_, detail):
+        points.append({"niveau": niveau, "titre": titre_, "detail": detail})
+
+    cellules = sum(c["cellules"] for c in cartes)
+    if not octets["octets_differents"]:
+        point("attention", "Retouches", "Aucune différence avec le fichier déposé : il n'y a rien à envoyer.")
+    else:
+        point("ok", "Retouches", f"{_pluriel(cellules, 'cellule')} dans {_pluriel(len(cartes), 'carte')} "
+                                 f"({_pluriel(octets['octets_differents'], 'octet')} différent{'s' if octets['octets_differents'] > 1 else ''}).")
+        casses = [x for x in axes if x["croissant_avant"] and not x["croissant_apres"]]
+        if casses:
+            point("alerte", "Axes", "Axe qui n'est plus croissant : " + _cites(f"{x['axe']} de {x['nom']}" for x in casses) + ".")
+        elif axes:
+            point("attention", "Axes", f"{_pluriel(len(axes), 'axe modifié', 'axes modifiés')}, toujours dans l'ordre : "
+                                       + _cites(f"{x['axe']} de {x['nom']}" for x in axes) + ".")
+        else:
+            point("ok", "Axes", "Aucun axe n'a changé.")
+        limite = [c for c in cartes if c["a_la_limite"]]
+        if limite:
+            point("attention", "Valeurs à la limite", f"{_pluriel(sum(c['a_la_limite'] for c in limite), 'cellule')} à la plus petite ou "
+                  "la plus grande valeur que la cellule peut contenir : " + _cites(c["nom"] for c in limite) + ".")
+        else:
+            point("ok", "Valeurs à la limite", "Aucune cellule retouchée n'est en butée.")
+        forts = [c for c in cartes if c["forts"]]
+        if forts:
+            point("attention", "Écarts forts", f"{_pluriel(sum(c['forts'] for c in forts), 'cellule')} change{'nt' if sum(c['forts'] for c in forts) > 1 else ''} "
+                  f"de plus de {SEUIL_ECART_PCT:g} % : " + _cites(c["nom"] for c in forts) + ".")
+        else:
+            point("ok", "Écarts forts", f"Aucune cellule ne change de plus de {SEUIL_ECART_PCT:g} %.")
+        signes = [c for c in cartes if c["signe"]]
+        if signes:
+            point("attention", "Changement de signe", f"{_pluriel(sum(c['signe'] for c in signes), 'cellule')} passe{'nt' if sum(c['signe'] for c in signes) > 1 else ''} "
+                  "de l'autre côté de zéro : " + _cites(c["nom"] for c in signes) + ".")
+        partagees = [c for c in cartes if c["partage"]]
+        if partagees:
+            point("attention", "Cartes qui se chevauchent", "Des cellules retouchées appartiennent aussi à une autre carte : "
+                  + _cites(f"{c['nom']} (avec {c['partage'][0]})" for c in partagees) + ".")
+        incertaines = [c for c in cartes if c["position"]]
+        if incertaines:
+            point("attention", "Positions non prouvées", "Cartes retouchées dont la place n'a pas été trouvée par la recherche : "
+                  + _cites(f"{c['nom']} ({'position déduite' if c['position'] == 'deduite' else 'placée à la main'})" for c in incertaines) + ".")
+        hors = octets["hors_cartes"]
+        if not hors:
+            point("ok", "Octets hors des cartes", "Tous les octets changés sont dans des cartes retrouvées.")
+        else:
+            ou = ", ".join(f"0x{a:X}" for a, _ in octets["plages_hors"][:6]) + ("…" if octets["plages_hors_total"] > 6 else "")
+            point("attention", "Octets hors des cartes", f"{_pluriel(hors, 'octet')} change{'nt' if hors > 1 else ''} hors des cartes "
+                  f"retrouvées (checksums, zones que le Damos ne décrit pas, cartes non retrouvées) : {ou}.")
+        if checksum is None:
+            point("attention", "Checksums", "Le fichier retouché n'est pas encore préparé : les checksums ne sont pas contrôlés.")
+        elif checksum["statut"] == "faux":
+            point("alerte", "Checksums", checksum["note"])
+        elif checksum["pret"] or checksum["statut"] == "ok":
+            point("ok", "Checksums", (f"{_pluriel(octets_checksum, 'octet')} de checksum corrigé{'s' if octets_checksum > 1 else ''} à la préparation. " if octets_checksum else "")
+                  + (checksum["note"] or "Checksums justes."))
+        else:
+            point("attention", "Checksums", checksum["note"] or "Schéma de checksum non reconnu : à corriger avec ton outil habituel avant flash.")
+    alertes = sum(1 for x in points if x["niveau"] == "alerte")
+    attentions = sum(1 for x in points if x["niveau"] == "attention")
+
+    # le résumé pour le dossier
+    def nombre(v):
+        return "—" if v is None else f"{v:+.4g}"
+    quoi = f"« {nom_autre or 'second fichier'} » comparé à « {nom or 'fichier déposé'} »" if sha_autre else f"retouches de « {nom or 'fichier déposé'} »"
+    lignes = [f"Contrôle avant envoi — {quoi}", f"Damos : {titre}", time.strftime("Le %d/%m/%Y à %H:%M"), ""]
+    lignes.append("Rien à signaler." if not alertes and not attentions else
+                  " · ".join(x for x in (_pluriel(alertes, "alerte") if alertes else "", _pluriel(attentions, "point à regarder", "points à regarder") if attentions else "") if x) + ".")
+    for niveau, tete in (("alerte", "ALERTE"), ("attention", "À regarder"), ("ok", "Sans remarque")):
+        for x in points:
+            if x["niveau"] == niveau:
+                lignes.append(f"[{tete}] {x['titre']} : {x['detail']}")
+    if cartes:
+        lignes += ["", "Cartes retouchées :"]
+        for c in cartes:
+            ecart = nombre(c["ecart_min"]) if c["ecart_min"] == c["ecart_max"] else f"de {nombre(c['ecart_min'])} à {nombre(c['ecart_max'])}"
+            pct = "" if c["pct_min"] is None else (f" ({c['pct_min']:+.1f} %)" if abs(c["pct_min"] - c["pct_max"]) < 0.05 else f" ({c['pct_min']:+.1f} % à {c['pct_max']:+.1f} %)")
+            lignes.append(f"  {c['nom']} — {c['cellules']}/{c['total']} cellules, {ecart} {c['unite']}".rstrip() + pct + (f" — {c['desc']}" if c["desc"] else ""))
+    return {"source": "autre" if sha_autre else "retouches", "cartes": cartes, "axes": axes, "octets": octets, "checksum": checksum,
+            "prepare": bool(prepare), "points": points, "alertes": alertes, "attentions": attentions, "resume": "\n".join(lignes) + "\n"}
 
 
 def export_a2l(projet, resultats=None, base=0, titre="", deduites=False, taille=0):
