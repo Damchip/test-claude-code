@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retouches — {{ r.fichier }}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='brand/favicon.png') }}">
+  <style>
+    @font-face { font-family: "Inter"; font-weight: 400; src: url("{{ url_for('static', filename='fonts/inter-400.woff2') }}") format("woff2"); }
+    @font-face { font-family: "Inter"; font-weight: 600; src: url("{{ url_for('static', filename='fonts/inter-600.woff2') }}") format("woff2"); }
+    :root { --ink: #111418; --muted: #5d6673; --line: #dfe3e8; --accent: #3a7810; --warn: #9a5b00; --danger: #b42318; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #eef0f3; color: var(--ink); font: 12.5px/1.5 "Inter", system-ui, sans-serif; }
+    .page { max-width: 860px; margin: 24px auto; background: #fff; padding: 44px 48px; box-shadow: 0 6px 28px rgba(0,0,0,.08); }
+    .bar { max-width: 860px; margin: 20px auto 0; display: flex; justify-content: flex-end; gap: 10px; padding: 0 16px; }
+    .bar button { font: 600 13px "Inter", sans-serif; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+    .bar button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    h1 { font-size: 21px; margin: 0 0 2px; letter-spacing: -.01em; }
+    h2 { font-size: 14px; margin: 26px 0 4px; }
+    .muted { color: var(--muted); }
+    .infos { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 28px; margin: 18px 0 8px; }
+    .infos b { font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 2px solid var(--ink); padding: 5px 6px; }
+    td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
+    .r { text-align: right; font-variant-numeric: tabular-nums; }
+    .points { margin: 8px 0 0; padding: 0; list-style: none; }
+    .points li { padding: 3px 0; }
+    .tag { display: inline-block; min-width: 96px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+    .tag.ok { color: var(--accent); } .tag.attention { color: var(--warn); } .tag.alerte { color: var(--danger); }
+    .carte { break-inside: avoid; }
+    .notes { white-space: pre-wrap; border-left: 3px solid var(--line); padding: 4px 12px; margin-top: 6px; }
+    footer { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+    @media print { body { background: #fff; } .bar { display: none; } .page { box-shadow: none; margin: 0; max-width: none; padding: 0; } @page { margin: 16mm 14mm; } }
+  </style>
+</head>
+<body>
+  <div class="bar"><button onclick="window.close()">Fermer</button><button class="primary" onclick="window.print()">Imprimer / enregistrer en PDF</button></div>
+  <div class="page">
+    <div class="muted">{{ r.atelier }}</div>
+    <h1>Rapport de retouches</h1>
+    <div class="muted">Le {{ r.date }}{% if r.technicien %} · {{ r.technicien }}{% endif %}</div>
+    <div class="infos">
+      <div><b>Fichier</b> : {{ r.fichier }} ({{ '%.2f'|format(r.taille / 1048576) }} Mo)</div>
+      <div><b>Damos</b> : {{ r.titre }}</div>
+      {% if r.demande %}<div><b>Demande</b> : {{ r.demande.numero }} · {{ r.demande.societe }}{% if r.demande.prestations %} · {{ r.demande.prestations }}{% endif %}</div>{% endif %}
+      {% if r.projet %}<div><b>Projet</b> : {{ r.projet.nom }}{% if r.projet.dossier %} · dossier {{ r.projet.dossier.libelle }}{% endif %}</div>{% endif %}
+      <div><b>Retouches</b> : {{ r.cellules }} cellule{{ 's' if r.cellules > 1 }} dans {{ r.cartes|length }} carte{{ 's' if r.cartes|length > 1 }}{% if r.points_axes %}, {{ r.points_axes }} point{{ 's' if r.points_axes > 1 }} d'axe{% endif %}</div>
+    </div>
+    {% if r.projet and r.projet.notes %}<h2>Notes du projet</h2><div class="notes">{{ r.projet.notes }}</div>{% endif %}
+
+    <h2>Contrôle avant envoi</h2>
+    <ul class="points">
+      {% for niveau, libelle in (('alerte', 'Alerte'), ('attention', 'À regarder'), ('ok', 'Sans remarque')) %}{% for p in r.controle.points if p.niveau == niveau %}
+      <li><span class="tag {{ niveau }}">{{ libelle }}</span> <b>{{ p.titre }}</b> — {{ p.detail }}</li>
+      {% endfor %}{% endfor %}
+    </ul>
+
+    {% macro nombre(v, d) %}{% if v is none %}—{% elif d %}{{ ('%.' ~ ([d, 4]|min) ~ 'f')|format(v) }}{% else %}{{ '%.6g'|format(v) }}{% endif %}{% endmacro %}
+    {% for c in r.cartes %}
+    <div class="carte">
+      <h2>{{ c.nom }}{% if c.position == 'deduite' %} <span class="muted">(position déduite)</span>{% elif c.position == 'manuel' %} <span class="muted">(placée à la main)</span>{% endif %}</h2>
+      <div class="muted">{{ c.desc }}{% if c.desc %} · {% endif %}{% if c.type == 'valeur' %}valeur seule{% else %}{{ c.cols }} × {{ c.rows }}{% endif %}{% if c.unite %} · {{ c.unite }}{% endif %} · adresse 0x{{ '%X'|format(c.adresse + r.base) }}
+        · {{ c.cellules|length }} cellule{{ 's' if c.cellules|length > 1 }} retouchée{{ 's' if c.cellules|length > 1 }}{% if c.ecart_min is not none %}, écart de {{ '%+.4g'|format(c.ecart_min) }}{% if c.ecart_min != c.ecart_max %} à {{ '%+.4g'|format(c.ecart_max) }}{% endif %}{% endif %}</div>
+      {% if c.axes %}
+      <table><thead><tr><th>Axe</th><th class="r">Point</th><th class="r">Avant</th><th class="r">Après</th></tr></thead><tbody>
+        {% for a in c.axes %}<tr><td>Axe {{ a.axe }}</td><td class="r">{{ a.rang + 1 }}</td><td class="r">{{ nombre(a.avant, 0) }}</td><td class="r">{{ nombre(a.apres, 0) }}</td></tr>{% endfor %}
+      </tbody></table>
+      {% endif %}
+      {% if c.cellules and c.cellules|length <= r.limite %}
+      <table><thead><tr>{% if c.type == 'carte' %}<th class="r">{{ c.unite_y or 'Axe Y' }}</th>{% endif %}{% if c.cols > 1 %}<th class="r">{{ c.unite_x or 'Axe X' }}</th>{% endif %}<th class="r">Avant</th><th class="r">Après</th><th class="r">Écart</th><th class="r">%</th></tr></thead><tbody>
+        {% for x in c.cellules %}<tr>{% if c.type == 'carte' %}<td class="r">{% if x.y is none %}ligne {{ x.ligne + 1 }}{% else %}{{ nombre(x.y, 0) }}{% endif %}</td>{% endif %}
+          {% if c.cols > 1 %}<td class="r">{% if x.x is none %}col. {{ x.col + 1 }}{% else %}{{ nombre(x.x, 0) }}{% endif %}</td>{% endif %}
+          <td class="r">{{ nombre(x.avant, c.decimales) }}</td><td class="r"><b>{{ nombre(x.apres, c.decimales) }}</b></td>
+          <td class="r">{% if x.ecart is none %}—{% else %}{{ '%+.4g'|format(x.ecart) }}{% endif %}</td><td class="r">{% if x.pct is none %}—{% else %}{{ '%+.1f'|format(x.pct) }} %{% endif %}</td></tr>{% endfor %}
+      </tbody></table>
+      {% elif c.cellules %}
+      <div class="muted">Plus de {{ r.limite }} cellules : le détail cellule par cellule est dans l'export CSV.</div>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <footer>Ce rapport décrit les retouches faites dans l'éditeur et ce que le contrôle avant envoi en relève. Le fichier déposé n'est pas modifié ; le fichier retouché est produit à part.
+      Il ne dit pas si le réglage convient au moteur.</footer>
+  </div>
+</body>
+</html>

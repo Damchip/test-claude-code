@@ -1524,7 +1524,7 @@ def _controle(projet, resultats, ori, mod):
             axes_vus.add((aa, m))
             avant = damos._axe_valeurs(axe, points, ori, aa, gros)
             apres = damos._axe_valeurs(axe, points, mod, aa, gros)
-            axes.append({"i": i, "nom": c["nom"], "axe": cle.upper(), "adresse": aa,
+            axes.append({"i": i, "nom": c["nom"], "axe": cle.upper(), "adresse": aa, "fin": aa + m,
                          "croissant_avant": _croissant(avant), "croissant_apres": _croissant(apres)})
         if ori[a:a + n] == mod[a:a + n]:
             continue
@@ -1600,6 +1600,13 @@ def controler(data_dir, ident, sha, sha_autre=None, nom="", nom_autre=""):
     d = _controle(projet, resultats, cible, mod)
     cartes, axes, octets = d["cartes"], d["axes"], d["octets"]
     octets["checksum"] = octets_checksum
+    if axes:                                   # un axe retouché a son propre point de contrôle : ses octets ne sont pas « hors des cartes »
+        dans_un_axe = {k for x in axes for k in range(x["adresse"], x["fin"]) if cible[k] != mod[k]}
+        hors_des_corps = {k for k in dans_un_axe if not any(r.get("adresse") is not None and r["adresse"] <= k < r["adresse"] + _octets_carte(c)
+                                                            for c, r in ((projet["cartes"][y["i"]], resultats[y["i"]]) for y in cartes))}
+        gardees = [p for p in octets["plages_hors"] if not all(k in dans_un_axe for k in range(p[0], p[1]))]
+        octets["plages_hors_total"] = max(0, octets["plages_hors_total"] - (len(octets["plages_hors"]) - len(gardees)))
+        octets["plages_hors"], octets["hors_cartes"] = gardees, max(0, octets["hors_cartes"] - len(hors_des_corps))
     points = []
 
     def point(niveau, titre_, detail):
@@ -1681,6 +1688,74 @@ def controler(data_dir, ident, sha, sha_autre=None, nom="", nom_autre=""):
             lignes.append(f"  {c['nom']} — {c['cellules']}/{c['total']} cellules, {ecart} {c['unite']}".rstrip() + pct + (f" — {c['desc']}" if c["desc"] else ""))
     return {"source": "autre" if sha_autre else "retouches", "cartes": cartes, "axes": axes, "octets": octets, "checksum": checksum,
             "prepare": bool(prepare), "points": points, "alertes": alertes, "attentions": attentions, "resume": "\n".join(lignes) + "\n"}
+
+
+# --- rapport des retouches ----------------------------------------------------------------------------
+
+RAPPORT_CELLULES = 80         # au-delà, une carte n'est que résumée dans le rapport à imprimer (le CSV garde tout)
+
+
+def rapport(data_dir, ident, sha, nom=""):
+    """Tout ce que les retouches de l'éditeur changent, carte par carte et cellule par cellule.
+
+    Renvoie {titre, fichier, taille, date, controle (voir controler), cellules, cartes: [{i, nom, desc, unite, type,
+    cols, rows, adresse, decimales, unite_x, unite_y, cellules: [{ligne, col, x, y, avant, apres, ecart, pct}],
+    axes: [{axe, rang, avant, apres}], ecart_min, ecart_max}]}. pct : None quand la cellule part de zéro."""
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    modifs = lire_modifs(data_dir, ident, sha)
+    cartes = []
+    for i in sorted(retouches_par_carte(projet, resultats, modifs, cible)):
+        c = projet["cartes"][i]
+        d = detail(projet, i, cible, resultats, modifs)
+        v = d["valeurs"]
+        x, y = v["x_cible"] or v["x"], v["y_cible"] or v["y"]
+        cellules = []
+        if v["z_origine"]:
+            for ligne, (avant, apres) in enumerate(zip(v["z_origine"], v["z_cible"])):
+                for col, (p, q) in enumerate(zip(avant, apres)):
+                    if p != q:
+                        cellules.append({"ligne": ligne, "col": col, "x": x[col] if x and c["cols"] > 1 else None,
+                                         "y": y[ligne] if y and c["type"] == "carte" else None, "avant": p, "apres": q,
+                                         "ecart": _fini(q - p) if p is not None and q is not None else None,
+                                         "pct": _fini((q / p - 1) * 100) if p and q is not None else None})
+        axes = [{"axe": k.upper(), "rang": rang, "avant": p, "apres": q}
+                for k in ("x", "y") if v[k + "_origine"] for rang, (p, q) in enumerate(zip(v[k + "_origine"], v[k + "_cible"])) if p != q]
+        if not cellules and not axes:
+            continue                                                         # même table sous un autre nom, bits d'un autre réglage…
+        ecarts = [x_["ecart"] for x_ in cellules if x_["ecart"] is not None]
+        cartes.append({"i": i, "nom": c["nom"], "desc": c["desc"], "unite": c["unite"], "type": c["type"], "cols": c["cols"], "rows": c["rows"],
+                       "adresse": resultats[i]["adresse"], "decimales": c.get("decimales", 0),
+                       "unite_x": (c.get("x") or {}).get("unite", ""), "unite_y": (c.get("y") or {}).get("unite", ""),
+                       "cellules": cellules, "axes": axes, "ecart_min": min(ecarts) if ecarts else None, "ecart_max": max(ecarts) if ecarts else None,
+                       "position": "deduite" if resultats[i]["statut"] == damos.DEDUITE else "manuel" if resultats[i].get("manuel") else ""})
+    return {"titre": fiche(data_dir, ident)["titre"], "fichier": nom or "fichier déposé", "taille": len(cible), "date": time.strftime("%d/%m/%Y à %H:%M"),
+            "controle": controler(data_dir, ident, sha, None, nom), "cellules": sum(len(c["cellules"]) for c in cartes),
+            "points_axes": sum(len(c["axes"]) for c in cartes), "cartes": cartes,
+            # les adresses comme l'onglet les affiche : position dans le fichier pour un projet .ols, adresse du calculateur pour un A2L
+            "base": base_cible(data_dir, projet, sha) if projet.get("source") == "a2l" else 0}
+
+
+def rapport_csv(r, sep=";"):
+    """Le rapport cellule par cellule, pour un tableur (UTF-8 avec BOM, séparateur « ; », virgule décimale)."""
+    def n(v):
+        return "" if v is None else f"{v:.6f}".rstrip("0").rstrip(".").replace(".", ",")
+
+    def propre(t):
+        t = str(t).replace("\r", " ").replace("\n", " ")
+        if t[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"[+-]?[0-9][0-9,]*", t):      # jamais de formule dans un tableur
+            t = "'" + t
+        return '"' + t.replace('"', '""') + '"' if sep in t or '"' in t else t
+
+    out = [sep.join(["carte", "description", "unité", "adresse", "élément", "ligne", "colonne", "axe X", "axe Y", "avant", "après", "écart", "pour cent"])]
+    for c in r["cartes"]:
+        tete = [c["nom"], c["desc"], c["unite"], f"0x{c['adresse'] + r['base']:X}"]
+        for a in c["axes"]:
+            out.append(sep.join(propre(x) for x in tete + [f"axe {a['axe']}", "", a["rang"] + 1, "", "", n(a["avant"]), n(a["apres"]),
+                                                             n(a["apres"] - a["avant"]) if a["avant"] is not None and a["apres"] is not None else "", ""]))
+        for x in c["cellules"]:
+            out.append(sep.join(propre(t) for t in tete + ["cellule", x["ligne"] + 1, x["col"] + 1, n(x["x"]), n(x["y"]), n(x["avant"]), n(x["apres"]),
+                                                             n(x["ecart"]), n(x["pct"])]))
+    return "\ufeff" + "\r\n".join(out) + "\r\n"
 
 
 def export_a2l(projet, resultats=None, base=0, titre="", deduites=False, taille=0):

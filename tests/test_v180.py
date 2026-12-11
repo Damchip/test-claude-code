@@ -164,7 +164,7 @@ class FichierVenuDAilleursTests(Socle):
             d = self.controle(self.mod((ax + 2, x[1] + 1), (self.a, brut + 16), (0x100, 0x1234)), "ori.bin", "mod.bin")
             pts = self.points(d)
             self.assertEqual((d["source"], pts["Axes"]["niveau"], pts["Axes"]["detail"]), ("autre", "attention", f"1 axe modifié, toujours dans l'ordre : X de {self.nom}."))
-            self.assertEqual((pts["Octets hors des cartes"]["niveau"], d["octets"]["hors_cartes"], [0x100, 0x102] in d["octets"]["plages_hors"]), ("attention", 3, True))
+            self.assertEqual((pts["Octets hors des cartes"]["niveau"], d["octets"]["hors_cartes"], [0x100, 0x102] in d["octets"]["plages_hors"]), ("attention", 2, True))       # l'octet de l'axe a son propre point de contrôle
             self.assertIn("0x100", pts["Octets hors des cartes"]["detail"])
             self.assertEqual((pts["Checksums"]["niveau"], [c["nom"] for c in d["cartes"]], d["alertes"]), ("ok", [self.nom], 0))
             self.assertIn("« mod.bin » comparé à « ori.bin »", d["resume"])

@@ -547,6 +547,19 @@ rouvre. *Supprimer* efface le fichier, les retouches et les notes pour de bon. Q
 effacé (droit à l'effacement), les projets bâtis sur ses fichiers le sont aussi. Enregistrement et suppression sont
 notés au journal.
 
+### Rapport des retouches
+
+Dans le bandeau des retouches :
+
+- **Rapport** ouvre une page à imprimer ou à enregistrer en PDF depuis le navigateur (comme les factures du
+  fileservice) : fichier, Damos, demande ou projet rattachés, notes du projet, les points du contrôle avant envoi,
+  puis chaque carte retouchée avec ses cellules — valeurs d'axe, avant, après, écart, pourcentage — et ses points
+  d'axe retouchés. Une carte de plus de 80 cellules retouchées n'y est que résumée ;
+- **Rapport CSV** donne les mêmes retouches, cellule par cellule et sans limite, pour un tableur (séparateur « ; »,
+  virgule décimale).
+
+Le rapport décrit ce qui a été retouché ; il ne dit pas si le réglage convient au moteur.
+
 ### Du fileservice à l'éditeur, et retour
 
 Dans la fiche d'une demande (onglet *Fileservice*, ou *En ligne* sur le PC de l'atelier), **Éditeur Damos** :

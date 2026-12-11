@@ -54,7 +54,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.85.0"
+APP_VERSION = "1.86.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3590,6 +3590,39 @@ def damos_livrer(ident):
     return jsonify({"ok": True, "version": version, "mail": mail, "nom": nom, "demande": f"{lien['numero']} · {lien['societe']}",
                     "cellules": prepare.get("cellules"), "cartes": prepare.get("cartes"), "checksum": prepare["checksum"].get("statut"),
                     "alertes": controle["alertes"]})
+
+
+def _damos_rapport(ident):
+    sha = request.args.get("cible") or ""
+    nom = re.split(r"[\\/]", request.args.get("nom") or "")[-1][:200]
+    r = damos_bib.rapport(DATA_DIR, ident, sha, nom)
+    projet = _projet_de(ident, sha)
+    return r | {"demande": damos_bib.demande_liee(DATA_DIR, sha), "projet": projet, "limite": damos_bib.RAPPORT_CELLULES,
+                "atelier": load_portal_config().get("shop_name") or "E85-FRANCE", "technicien": _auteur_nom()}
+
+
+@app.route("/damos/<ident>/modifs/rapport")
+def damos_rapport(ident):
+    """Le rapport des retouches, à imprimer ou à enregistrer en PDF depuis le navigateur."""
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        return render_template("damos_rapport.html", r=_damos_rapport(ident))
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/modifs/rapport.csv")
+def damos_rapport_csv(ident):
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        r = _damos_rapport(ident)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+    nom = re.sub(r"[^A-Za-z0-9._-]+", "_", re.sub(r"\.[A-Za-z0-9]{1,8}$", "", r["fichier"])).strip("_.")[:80] or "fichier"
+    return Response(damos_bib.rapport_csv(r), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="retouches_{nom}.csv"', "Cache-Control": "no-store"})
 
 
 @app.route("/damos/<ident>/controle", methods=["POST"])

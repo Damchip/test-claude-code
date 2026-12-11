@@ -3,6 +3,14 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.86.0
+**Onglet Damos : rapport des retouches**
+- **Rapport** : une page à imprimer ou à enregistrer en PDF — fichier, Damos, demande ou projet, notes, contrôle
+  avant envoi, puis chaque carte retouchée cellule par cellule (axes, avant, après, écart, pourcentage).
+- **Rapport CSV** : les mêmes retouches pour un tableur, sans limite de taille.
+- Contrôle avant envoi : les octets d'un axe retouché ne sont plus comptés parmi les « octets hors des cartes »
+  (ils ont leur propre point, « Axes »).
+
 ## v1.85.0
 **Onglet Damos : travaux gardés**
 - Un travail reporté est **gardé** (case cochée d'office sous le plan) : son ORI, son MOD, les cartes cochées et la

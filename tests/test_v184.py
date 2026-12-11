@@ -121,6 +121,8 @@ class AxesTests(Socle):
         d = damos_bib.controler(self.d, self.id, self.sha)
         axes = next(x for x in d["points"] if x["titre"] == "Axes")
         self.assertEqual((axes["niveau"], axes["detail"]), ("attention", f"1 axe modifié, toujours dans l'ordre : X de {self.c['nom']}."))
+        hors = next(x for x in d["points"] if x["titre"] == "Octets hors des cartes")
+        self.assertEqual((hors["niveau"], d["octets"]["hors_cartes"], d["octets"]["plages_hors"]), ("ok", 0, []))      # l'axe retouché n'est pas « hors des cartes »
         with self.assertRaises(damos_bib.ErreurDamos) as e:
             damos_bib.recaler(self.d, self.id, self.sha, self.i, self.r[self.i]["adresse"] + 2)
         self.assertIn("retouches", str(e.exception))

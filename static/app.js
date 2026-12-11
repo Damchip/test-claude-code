@@ -5696,6 +5696,8 @@ function dmBandeau() {
       <button type="button" id="dm_preparer">Préparer le fichier modifié</button>
       <button type="button" class="ghost sm" id="dm_garder_travail" title="Garde ces retouches comme un travail : elles se reporteront d'un clic sur les prochains fichiers de ce calculateur">Garder comme travail</button>
       <button type="button" class="ghost" id="dm_controler" title="Axes, valeurs en butée, écarts forts, octets hors des cartes, checksums — et un résumé pour le dossier">Contrôler avant envoi</button>
+      <a class="btn ghost sm" target="_blank" rel="noopener" href="/damos/${DM.id}/modifs/rapport?cible=${DM.cible.sha}&nom=${encodeURIComponent(DM.cible.nom)}" title="Le détail des retouches, cellule par cellule, avec le contrôle avant envoi : à imprimer ou à enregistrer en PDF">Rapport</a>
+      <a class="btn ghost sm" href="/damos/${DM.id}/modifs/rapport.csv?cible=${DM.cible.sha}&nom=${encodeURIComponent(DM.cible.nom)}" title="Les mêmes retouches, cellule par cellule, pour un tableur">Rapport CSV</a>
       <button type="button" class="ghost sm" id="dm_tout_annuler">Tout annuler</button>
       <span id="dm_prep_out" class="muted small">${p ? "" : "Le fichier d'origine reste intact."}</span>
     </div>
