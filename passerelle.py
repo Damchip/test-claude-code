@@ -326,6 +326,22 @@ class ErreurPasserelle(RuntimeError):
     pass
 
 
+class CleRefusee(ErreurPasserelle):
+    """L'outil en ligne ne reconnaît pas la clé (révoquée, remplacée, mal collée)."""
+
+
+class AccesSuspendu(ErreurPasserelle):
+    """L'outil en ligne a suspendu l'accès de cette connexion : une clé y a été refusée trop de fois."""
+
+
+ATTENTE_SUSPENSION = 16 * 60      # l'outil en ligne lève sa suspension au bout de 15 minutes sans nouvel essai
+MSG_CLE_REFUSEE = ("Clé refusée par l'outil en ligne. Le PC a cessé de l'interroger, pour ne pas faire suspendre son accès. "
+                   "Crée une nouvelle clé dans l'outil en ligne (Fileservice → Passerelle PC atelier), colle-la ici, puis « Enregistrer et tester ».")
+MSG_SUSPENDU = ("L'outil en ligne a suspendu l'accès de cette connexion : une clé y a été refusée trop de fois (celle de ce PC, "
+                "ou celle d'un autre poste resté sur une ancienne clé). Le PC attend un quart d'heure avant de réessayer. "
+                "Si la clé a changé, colle la nouvelle puis « Enregistrer et tester ».")
+
+
 class Client:
     def __init__(self, url, cle, timeout=60):
         url = (url or "").strip().rstrip("/")
@@ -350,8 +366,11 @@ class Client:
                 msg = json.loads(e.read() or b"{}").get("error")
             except ValueError:
                 msg = None
-            raise ErreurPasserelle(msg or {401: "Clé refusée par le serveur (révoquée ?).", 404: "Introuvable (adresse ?)."}
-                                   .get(e.code, f"Le serveur a répondu {e.code}."))
+            if e.code == 401:
+                raise CleRefusee(msg or "Clé refusée par le serveur (révoquée ?).")
+            if e.code == 429:
+                raise AccesSuspendu(msg or "Trop de tentatives, réessaie plus tard.")
+            raise ErreurPasserelle(msg or {404: "Introuvable (adresse ?)."}.get(e.code, f"Le serveur a répondu {e.code}."))
         except (urllib.error.URLError, OSError) as e:
             raise ErreurPasserelle(f"Serveur injoignable : {getattr(e, 'reason', e)}")
         if brut:
@@ -454,6 +473,36 @@ class Automate:
         self.base = {"date": None, "message": ""}
         self.fichiers = {"date": None, "message": "", "envoyes": 0}
         self._sig_base = None
+        self._arret = None          # {"sig": (adresse, clé), "jusqu_a": instant ou None (jusqu'à ce que la clé change), "message"}
+
+    # --- clé refusée : on cesse d'interroger l'outil en ligne, au lieu d'y accumuler les refus ---
+
+    @staticmethod
+    def _sig(r):
+        return (r.get("url") or "", r.get("cle") or "")
+
+    def arreter(self, r, erreur):
+        """Après un refus de l'outil en ligne : plus d'appel avec cette clé (clé refusée), ou pendant un quart d'heure
+        (accès suspendu). Renvoie le message à montrer."""
+        suspendu = isinstance(erreur, AccesSuspendu)
+        self._arret = {"sig": self._sig(r), "jusqu_a": time.time() + ATTENTE_SUSPENSION if suspendu else None,
+                       "message": MSG_SUSPENDU if suspendu else MSG_CLE_REFUSEE}
+        return self._arret["message"]
+
+    def suspendu(self, r=None):
+        """Le message à montrer si le PC a cessé d'interroger l'outil en ligne avec ces réglages ; sinon None."""
+        a = self._arret
+        if not a:
+            return None
+        if a["sig"] != self._sig(r if r is not None else self.reglages()) or (a["jusqu_a"] and time.time() >= a["jusqu_a"]):
+            self._arret = None      # la clé ou l'adresse a changé, ou l'attente est finie : on réessaie
+            return None
+        return a["message"]
+
+    def reprendre(self):
+        """L'utilisateur demande un nouvel essai (« Enregistrer et tester »)."""
+        self._arret = None
+
     def _etat(self):
         try:
             with open(os.path.join(self.data_dir, "passerelle_auto.json"), encoding="utf-8") as fh:
@@ -550,13 +599,20 @@ class Automate:
         prochain = 0
         while True:
             r = self.reglages()
-            if r.get("url") and r.get("cle"):
+            if r.get("url") and r.get("cle") and not self.suspendu(r):
                 try:
                     faits = self.servir_fichiers()
                     if faits:
                         n = sum(1 for _, x in faits if x == "envoyé")
                         self.fichiers = {"date": _now(), "envoyes": self.fichiers["envoyes"] + n,
                                          "message": f"{n} envoyé(s)" + (f", {len(faits) - n} introuvable(s)" if len(faits) > n else "")}
+                except (CleRefusee, AccesSuspendu) as ex:
+                    message = "erreur : " + self.arreter(r, ex)
+                    self.fichiers = dict(self.fichiers, date=_now(), message=message)
+                    self.base = {"date": _now(), "message": message}
+                    self.derniere = dict(self.derniere, date=_now(), message=message)
+                    time.sleep(self.tic)
+                    continue
                 except Exception as ex:
                     self.fichiers = dict(self.fichiers, date=_now(), message=f"erreur : {ex}"[:300])
                 if time.time() >= prochain:
@@ -567,6 +623,10 @@ class Automate:
                             self.base = {"date": _now(), "message": f"{n} fiche(s) envoyée(s)"}
                         elif r.get("base", True) and (not self.base["date"] or self.base["message"].startswith("erreur")):
                             self.base = {"date": _now(), "message": "à jour"}
+                    except (CleRefusee, AccesSuspendu) as ex:
+                        self.base = {"date": _now(), "message": "erreur : " + self.arreter(r, ex)}
+                        time.sleep(self.tic)
+                        continue
                     except Exception as ex:
                         self.base = {"date": _now(), "message": f"erreur : {ex}"[:300]}
                     try:
@@ -574,6 +634,8 @@ class Automate:
                         livrees = sum(1 for _, x in faits if x == "livrée")
                         self.derniere = {"date": _now(), "livrees": self.derniere["livrees"] + livrees,
                                          "message": "; ".join(f"{n} : {x}" for n, x in faits)[:500] or "rien à livrer"}
+                    except (CleRefusee, AccesSuspendu) as ex:
+                        self.derniere = dict(self.derniere, date=_now(), message="erreur : " + self.arreter(r, ex))
                     except Exception as ex:   # réseau coupé, serveur arrêté… : on réessaie au tour suivant
                         self.derniere = dict(self.derniere, date=_now(), message=f"erreur : {ex}"[:300])
             time.sleep(self.tic)

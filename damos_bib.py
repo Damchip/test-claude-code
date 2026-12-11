@@ -379,6 +379,25 @@ def deposer_cible(data_dir, contenu):
     return sha
 
 
+def restaurer_cible(data_dir, image, info=None):
+    """Redépose une image déjà mise à plat (un projet de travail qu'on rouvre), avec ce qu'on savait de sa forme
+    (info : {base, forme, segments} pour un fichier venu en HEX ou S-Record). Renvoie son empreinte."""
+    if not image or len(image) > CIBLE_MAX:
+        raise ErreurDamos("Fichier du projet illisible.")
+    sha = hashlib.sha256(image).hexdigest()
+    _ecrire(os.path.join(_dossier(data_dir, "cibles"), sha + ".bin"), image)
+    chemin_info = os.path.join(_dossier(data_dir, "cibles"), sha + ".info.json")
+    if info:
+        _ecrire(chemin_info, json.dumps(info).encode("utf-8"))
+    else:
+        try:
+            os.remove(chemin_info)
+        except OSError:
+            pass
+    _garder(_cibles, sha, image)
+    return sha
+
+
 def info_cible(data_dir, sha):
     """{base, forme} d'un fichier déposé en HEX ou S-Record ; {} pour un binaire."""
     if not SHA.fullmatch(sha or ""):
@@ -1142,7 +1161,19 @@ def lire_modifs(data_dir, ident, sha):
         return {}
 
 
+APRES_RETOUCHES = []          # fonctions (data_dir, ident, sha, modifs) appelées après chaque écriture des retouches
+
+
 def _ecrire_modifs(data_dir, ident, sha, modifs):
+    _ecrire_modifs_seules(data_dir, ident, sha, modifs)
+    for suite in APRES_RETOUCHES:
+        try:
+            suite(data_dir, ident, sha, modifs)
+        except Exception:         # ce qui suit les retouches (projet de travail) ne doit jamais empêcher de retoucher
+            pass
+
+
+def _ecrire_modifs_seules(data_dir, ident, sha, modifs):
     chemin = _chemin_modifs(data_dir, ident, sha)
     for ext in (".modifie.bin", ".prepare.json"):                               # le fichier préparé n'est plus à jour
         try:

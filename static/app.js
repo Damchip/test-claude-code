@@ -4606,7 +4606,7 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null, projets: [], projetOuvert: false, projetMessage: "" };
 const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15, manuel: 16 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
@@ -4713,12 +4713,13 @@ async function loadDamos(garder) {
     ? DM.liste.map(m => `<option value="${m.id}">${esc(m.titre)}</option>`).join("")
     : '<option value="">— aucun Damos importé —</option>';
   if (DM.liste.some(m => m.id === avant)) $("#dm_sel").value = avant;
+  dmProjetsCharger();
   if ($("#dm_sel").value !== DM.id || !DM.charge) await dmChoisir();
 }
 
 async function dmChoisir() {
   DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.modifs = null; DM.prepare = null; DM.sel = null;
-  DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.appris = null; DM.apprisTrouvees = null; DM.controle = null; dmControleAfficher(); dmBandeau(); dmComparaison();
+  DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.appris = null; DM.apprisTrouvees = null; DM.controle = null; DM.projetOuvert = false; dmControleAfficher(); dmBandeau(); dmComparaison(); dmProjetLigne();
   $("#dm_appris_out").textContent = ""; $("#dm_appris_lancer").classList.add("hidden");
   $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
   $("#dm_seul").classList.add("hidden");
@@ -5121,6 +5122,7 @@ async function dmAnalyser(fd) {
     DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.controle = null; DM.livre = null; dmControleAfficher(); dmBandeau(); dmComparaison();
     $("#dm_seul").classList.remove("hidden");
     dmAfficher(d);
+    dmProjetLigne(); dmProjetsAfficher();
   } catch (e) { $("#dm_out").textContent = e.message; }
   $("#dm_analyser").disabled = false;
 }
@@ -5272,6 +5274,7 @@ async function dmRetoucher(op) {
 /* Après une retouche ou une annulation : la fiche, le compteur de la liste et le bandeau suivent. */
 function dmApresRetouche(d) {
   DM.livre = null;                                                       // le fichier livré ne contient pas cette retouche
+  if (DM.cible && DM.cible.projet) dmProjetsCharger();                    // le projet vient de recevoir la retouche
   if (DM.controle && DM.controle.source === "retouches") { DM.controle = null; dmControleAfficher(); }      // il ne décrit plus les retouches
   DM.modifs = d.modifs; DM.prepare = null;
   for (const l of DM.lignes) l[DM_C.retouches] = 0;
@@ -5291,6 +5294,84 @@ function dmApresRetouche(d) {
 }
 
 /* Bandeau des retouches : ce qui a été modifié, préparation et téléchargement du fichier. */
+/* ----- Projets de travail : le fichier à modifier, ses retouches et des notes, gardés au-delà de 48 h ----- */
+const dmJour = t => t ? new Date(t * 1000).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
+const dmRattache = f => [f.dossier ? "dossier " + f.dossier.libelle : "", f.demande ? "demande " + f.demande.numero + " · " + f.demande.societe : ""].filter(Boolean).join(" — ");
+
+async function dmProjetsCharger() {
+  try { DM.projets = (await dmJSON("/damos/projets")).projets; } catch (e) { DM.projets = []; }
+  dmProjetsAfficher();
+}
+
+function dmProjetsAfficher() {
+  const liste = DM.projets || [], el = $("#dm_projets_liste");
+  $("#dm_projets_n").textContent = liste.length ? `(${liste.length})` : "";
+  el.innerHTML = liste.length ? `<table class="dm-table dm-rep-table"><thead><tr><th>Projet</th><th>Fichier</th><th>Damos</th><th>Rattaché à</th><th>Retouches</th><th>Modifié le</th><th></th></tr></thead><tbody>`
+    + liste.map(f => `<tr class="${DM.cible && DM.cible.projet && DM.cible.projet.id === f.id ? "sel" : ""}"><td><b>${esc(f.nom)}</b>${f.notes ? `<div class="muted small dm-notes">${esc(f.notes.length > 160 ? f.notes.slice(0, 160) + "…" : f.notes)}</div>` : ""}</td>
+      <td>${esc(f.fichier)} <span class="muted small">${(f.taille / 1048576).toFixed(2)} Mo</span></td>
+      <td>${esc(f.damos_titre)}${f.damos_present ? "" : ' <span class="badge warn" title="Ce Damos n\'est plus dans la bibliothèque : réimporte-le pour rouvrir le projet">Damos absent</span>'}</td>
+      <td>${esc(dmRattache(f)) || "—"}</td><td>${f.cellules} cellule${f.cellules > 1 ? "s" : ""}${f.cartes ? ` · ${f.cartes} carte${f.cartes > 1 ? "s" : ""}` : ""}</td><td>${dmJour(f.maj_le)}</td>
+      <td class="dm-projet-actions"><button type="button" class="sm" data-projet-ouvrir="${f.id}" ${f.damos_present ? "" : "disabled"}>Ouvrir</button>
+        <button type="button" class="ghost sm" data-projet-supprimer="${f.id}" data-nom="${esc(f.nom)}">Supprimer</button></td></tr>`).join("") + "</tbody></table>"
+    : '<div class="muted small">Aucun projet enregistré. Dépose un fichier à modifier, puis « Enregistrer comme projet de travail ».</div>';
+}
+
+/* Sous le bilan du fichier : son projet de travail (nom, notes, dossier), ou de quoi en faire un. */
+function dmProjetLigne() {
+  const el = $("#dm_projet");
+  el.classList.toggle("hidden", !DM.cible);
+  if (!DM.cible) { el.innerHTML = ""; return; }
+  const f = DM.cible.projet, ouvert = DM.projetOuvert;
+  el.innerHTML = `<details ${ouvert ? "open" : ""}><summary>${f
+      ? `Projet de travail : <b>${esc(f.nom)}</b> <span class="badge ok">gardé</span> <span class="muted small">chaque retouche y est enregistrée${dmRattache(f) ? " · " + esc(dmRattache(f)) : ""}</span>`
+      : 'Projet de travail : aucun <span class="muted small">— ce fichier et ses retouches seront effacés 48 h après le dépôt</span>'}</summary>
+    <div class="patch-row dm-projet-form">
+      <label>Nom <input type="text" id="dm_pj_nom" maxlength="120" value="${esc(f ? f.nom : DM.cible.nom.replace(/\.[A-Za-z0-9]{1,8}$/, ""))}"></label>
+      <label>Dossier de l'atelier <select id="dm_pj_dossier"><option value="">— aucun —</option>${f && f.dossier ? `<option value="${f.dossier.id}" selected>${esc(f.dossier.libelle)}</option>` : ""}</select></label>
+    </div>
+    <label class="dm-projet-notes">Notes <textarea id="dm_pj_notes" rows="3" maxlength="5000" placeholder="Ce qui a été fait, ce qu'il reste à voir, le retour du client…">${esc(f ? f.notes : "")}</textarea></label>
+    <div class="patch-row"><button type="button" id="dm_pj_enregistrer">${f ? "Enregistrer le nom, les notes et le dossier" : "Enregistrer comme projet de travail"}</button>
+      <span id="dm_pj_out" class="muted small">${esc(DM.projetMessage || "")}</span></div></details>`;
+  DM.projetMessage = "";
+  if (ouvert) dmProjetDossiers();
+}
+
+/* La liste des dossiers de l'atelier, chargée quand on déplie le projet. */
+async function dmProjetDossiers() {
+  const sel = $("#dm_pj_dossier");
+  if (!sel || sel.dataset.charge) return;
+  sel.dataset.charge = "1";
+  try {
+    const choisi = sel.value, d = await dmJSON("/dossiers");
+    sel.innerHTML = '<option value="">— aucun —</option>' + d.dossiers.slice(0, 500).map(x =>
+      `<option value="${x.id}">${esc([x.client_name || x.company, x.plate, x.vehicle_label].filter(Boolean).join(" · ") || "dossier " + x.id)}</option>`).join("");
+    sel.value = choisi;
+    if (choisi && sel.value !== choisi) { sel.insertAdjacentHTML("beforeend", `<option value="${choisi}">dossier ${choisi}</option>`); sel.value = choisi; }
+  } catch (e) { /* pas de dossiers d'atelier ici : le projet s'enregistre sans */ }
+}
+
+async function dmProjetEnregistrer() {
+  const out = $("#dm_pj_out");
+  try {
+    const d = await postJSON(`/damos/${DM.id}/projet?cible=${DM.cible.sha}`, { fichier: DM.cible.nom, nom: $("#dm_pj_nom").value, notes: $("#dm_pj_notes").value,
+      dossier_id: +$("#dm_pj_dossier").value || null });
+    DM.projetMessage = DM.cible.projet ? "Enregistré." : "Projet créé : ce travail est gardé, chaque retouche y sera enregistrée.";
+    DM.cible.projet = d.projet; DM.projetOuvert = true;
+    dmProjetLigne(); dmProjetsCharger();
+  } catch (e) { out.textContent = e.message; }
+}
+
+async function dmProjetOuvrir(pid) {
+  const el = $("#dm_projets_n");
+  try {
+    const d = await postJSON(`/damos/projets/${pid}/ouvrir`, {});
+    if (DM.id !== d.projet.damos) { $("#dm_sel").value = d.projet.damos; await dmChoisir(); }
+    $("#dm_projets_bloc").open = false; DM.projetOuvert = false; $("#dm_trouves").innerHTML = "";
+    const fd = new FormData(); fd.append("sha", d.cible.sha); fd.append("nom", d.cible.nom);
+    await dmAnalyser(fd);
+  } catch (e) { el.textContent = "— " + e.message; }
+}
+
 /* Les Damos de la bibliothèque qui ressemblent à un fichier déposé, avec un bouton « Utiliser » pour chacun. */
 function dmRessemblants(d) {
   const bons = d.damos.filter(x => x.score >= 10);
@@ -5585,6 +5666,19 @@ if ($("#dm_sel")) {
     $("#dm_comparer").disabled = false;
   };
   $("#dm_a2l").onclick = dmExporterA2l;
+  $("#dm_projets_liste").addEventListener("click", async e => {
+    const b = e.target.dataset;
+    if (b.projetOuvrir) { e.target.disabled = true; await dmProjetOuvrir(b.projetOuvrir); e.target.disabled = false; }
+    else if (b.projetSupprimer && confirm(`Supprimer le projet « ${b.nom} » ?\n\nSon fichier, ses retouches et ses notes sont effacés pour de bon.`)) {
+      try {
+        await postJSON(`/damos/projets/${b.projetSupprimer}/supprimer`, {});
+        if (DM.cible && DM.cible.projet && DM.cible.projet.id === b.projetSupprimer) { DM.cible.projet = null; dmProjetLigne(); }
+        dmProjetsCharger();
+      } catch (err) { $("#dm_projets_n").textContent = "— " + err.message; }
+    }
+  });
+  $("#dm_projet").addEventListener("toggle", e => { if (e.target.tagName === "DETAILS") { DM.projetOuvert = e.target.open; if (e.target.open) dmProjetDossiers(); } }, true);
+  $("#dm_projet").addEventListener("click", e => { if (e.target.id === "dm_pj_enregistrer") dmProjetEnregistrer(); });
   $("#dm_bilan").addEventListener("click", e => { if (e.target.id === "dm_vers_demande" && DM.cible && DM.cible.demande) dmVersDemande(DM.cible.demande); });
   $("#dm_ctl_autre").onclick = () => dmControler(true);
   $("#dm_controle").addEventListener("click", e => {

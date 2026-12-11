@@ -605,6 +605,17 @@ table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
 .dm-demande{margin:2px 0 6px;font-size:13px}
 .dm-livrer{margin-top:8px;gap:8px}
 .dm-livrer input{flex:1;min-width:220px}
+.dm-projet{margin:2px 0 8px;padding:6px 12px;border:1px dashed var(--line);border-radius:10px;font-size:13px}
+.dm-projet.hidden{display:none}
+.dm-projet summary{cursor:pointer}
+.dm-projet-form{margin:8px 0 6px;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.dm-projet-form input{min-width:260px}
+.dm-projet-notes{display:block;margin-bottom:8px}
+.dm-projet-notes textarea{display:block;width:100%;margin-top:4px;font:inherit}
+.dm-notes{white-space:pre-wrap;max-width:420px}
+.dm-projet-actions{white-space:nowrap}
+#view-damos input[type=text],#view-damos input:not([type]),#view-damos textarea{background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:5px 8px;color-scheme:dark}
+#view-damos input[type=text]:focus,#view-damos input:not([type]):focus,#view-damos textarea:focus{outline:none;border-color:var(--accent)}
 .dm-valeurs td.dm-autre{outline:2px solid #5aa9ff;outline-offset:-2px}
 .dm-trouves{margin:4px 0 8px;font-size:13px;line-height:2}
 .dm-trouves:empty{display:none}

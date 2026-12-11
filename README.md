@@ -482,6 +482,25 @@ Seules les fiches des prestations du catalogue sont lues : **Stage 1, E85 / Flex
 qui en mêle une autre est laissée de côté, en entier. Une fiche dont le fichier a changé depuis est réapprise à la
 recherche suivante. *Oublier* retire ce qu'une fiche a appris, sans toucher à la base.
 
+### Projets de travail
+
+Un fichier déposé dans l'onglet Damos, et ses retouches, sont effacés au bout de 48 h. Pour garder un travail :
+
+- sous le bilan du fichier, déplie *Projet de travail*, donne-lui un **nom**, des **notes** (ce qui a été fait, ce
+  qu'il reste à voir, le retour du client) et, si tu veux, un **dossier de l'atelier**, puis *Enregistrer comme projet
+  de travail* ;
+- le projet garde le fichier, ses retouches et tes notes **jusqu'à ce que tu le supprimes**. Chaque retouche faite
+  ensuite y est recopiée d'elle-même ; le nom, les notes et le dossier se corrigent au même endroit ;
+- *Projets de travail*, en haut de l'onglet, les liste (fichier, Damos, dossier ou demande, nombre de retouches,
+  date). *Ouvrir* redépose le fichier avec ses retouches, choisit son Damos et relance la recherche des cartes ;
+- un fichier venu d'une demande du fileservice garde ce lien : le projet rouvert se livre toujours dans sa demande ;
+- un fichier arrivé en HEX ou S-Record le reste ; les cartes recalées à la main sont retenues avec le Damos.
+
+Si le Damos d'un projet a été supprimé de la bibliothèque, le projet l'indique : réimporte le même Damos et il se
+rouvre. *Supprimer* efface le fichier, les retouches et les notes pour de bon. Quand un client du fileservice est
+effacé (droit à l'effacement), les projets bâtis sur ses fichiers le sont aussi. Enregistrement et suppression sont
+notés au journal.
+
 ### Du fileservice à l'éditeur, et retour
 
 Dans la fiche d'une demande (onglet *Fileservice*, ou *En ligne* sur le PC de l'atelier), **Éditeur Damos** :

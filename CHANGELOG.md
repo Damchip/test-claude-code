@@ -3,6 +3,25 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.82.0
+**Onglet Damos : projets de travail**
+- *Enregistrer comme projet de travail* : le fichier à modifier, ses retouches et des notes sont gardés au-delà des
+  48 h, jusqu'à suppression. Nom, notes, rattachement à un dossier de l'atelier ; le lien avec la demande du
+  fileservice est conservé.
+- Chaque retouche faite ensuite est recopiée dans le projet. *Projets de travail* les liste ; *Ouvrir* redépose le
+  fichier avec ses retouches et relance la recherche.
+- Effacer un client du fileservice efface aussi les projets bâtis sur ses fichiers. Journal.
+- Champs de saisie de l'onglet Damos habillés comme le reste de l'outil.
+
+**Passerelle PC ↔ outil en ligne : « Trop de tentatives, réessaie plus tard »** *(à installer des deux côtés)*
+- Cause : l'outil en ligne suspendait un quart d'heure toute connexion d'où une clé avait été refusée 20 fois, et le
+  PC, qui l'interroge toutes les 5 secondes, relançait la suspension sans fin. Le vrai motif — clé refusée — restait
+  caché derrière ce message.
+- Outil en ligne : une clé valable passe toujours, même si une autre clé a été refusée depuis la même connexion (un
+  second poste resté sur une ancienne clé ne bloque plus le bon). Le message de suspension dit la cause et quoi faire.
+- PC : après une clé refusée, il cesse d'interroger l'outil en ligne et l'écrit en clair, jusqu'à ce que la clé
+  change ou que tu cliques *Enregistrer et tester* ; après une suspension, il attend un quart d'heure et réessaie.
+
 ## v1.81.0
 **Damos et fileservice : de la demande à l'éditeur, et la livraison en retour**
 - Bouton **Éditeur Damos** dans la fiche d'une demande (onglets *Fileservice* et *En ligne*) : le fichier du client

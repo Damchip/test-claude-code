@@ -27,6 +27,7 @@ from matcher import ai, atelier, batch, import_complet, db, dossiers as dos, eng
 import catalogue
 import comptes
 import damos_appris
+import damos_projets
 import damos_bib
 import demandes
 import equipe
@@ -52,7 +53,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.81.0"
+APP_VERSION = "1.82.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -174,17 +175,21 @@ def _require_login():
     if request.path.startswith("/passerelle/v1/"):
         # PC de l'atelier : clé de passerelle (en-tête Authorization), jamais de session
         ip = "passerelle:" + (request.remote_addr or "?")
-        if LIMITEUR_PASSERELLE.bloque(ip):
-            return jsonify({"error": "Trop de tentatives, réessaie plus tard."}), 429
         entete = request.headers.get("Authorization", "")
         _fs_init()
         cle = passerelle.verifier_cle(FS_DB, entete[7:].strip() if entete.lower().startswith("bearer ") else "",
                                       request.remote_addr or "")
-        if not cle:
-            LIMITEUR_PASSERELLE.echec(ip)
-            return jsonify({"error": "Clé de passerelle refusée (révoquée ou invalide)."}), 401
-        g.passerelle = cle
-        return None
+        if cle:
+            # une clé valable passe toujours : les refus essuyés par un autre poste de la même connexion (ou par ce PC
+            # avant qu'on lui donne la bonne clé) ne doivent pas la bloquer. Une clé fait 256 bits : la deviner est exclu.
+            g.passerelle = cle
+            return None
+        if LIMITEUR_PASSERELLE.bloque(ip):
+            return jsonify({"error": "Clé de passerelle refusée trop de fois depuis cette connexion : l'accès avec une clé "
+                                     "invalide est suspendu un quart d'heure. Vérifie la clé enregistrée sur le PC (onglet "
+                                     "En ligne) ou crée-en une nouvelle (Fileservice → Passerelle PC atelier)."}), 429
+        LIMITEUR_PASSERELLE.echec(ip)
+        return jsonify({"error": "Clé de passerelle refusée (révoquée ou invalide)."}), 401
     if request.endpoint in ("login", "static", "sante"):
         return None
     if _equipe_active():
@@ -218,7 +223,8 @@ JOURNAL_ACTIONS = {
     "clients_supprimer": "Suppression de compte (RGPD)", "clients_niveau": "Niveau client",
     "clients_mdp": "Mot de passe client modifié",
     "damos_importer": "Damos importé", "damos_supprimer": "Damos supprimé", "damos_reglage": "Damos en ligne (réglage)",
-    "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main", "damos_controler": "Damos : contrôle avant envoi", "damos_livrer": "Livraison (éditeur Damos)",
+    "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main", "damos_controler": "Damos : contrôle avant envoi", "damos_livrer": "Livraison (éditeur Damos)", "damos_projet_enregistrer": "Damos : projet de travail enregistré",
+    "damos_projet_supprimer": "Damos : projet de travail supprimé",
     "fs_reglages_set": "Réglages fileservice", "clients_smtp_set": "Réglages e-mail",
     "equipe_creer": "Compte atelier créé", "equipe_modifier": "Compte atelier modifié",
     "passerelle_livrer": "Livraison (PC atelier)", "passerelle_statut": "Changement de statut (PC atelier)",
@@ -272,6 +278,11 @@ def _journaliser(resp):
                 else "façons " + ", ".join(f"« {k} » ×{n}" for k, n in sorted(facons.items())))
             if r.get("relues"):
                 detail += f" · {r['relues']} relue(s) sur les axes du fichier"
+        if ep in ("damos_projet_enregistrer", "damos_projet_supprimer"):
+            f = (resp.get_json(silent=True) or {}).get("projet") or {}
+            cible = f.get("nom") or ""
+            detail = f"{f.get('fichier')} · {f.get('cellules')} cellule(s) retouchée(s)" + (f" · dossier {f['dossier']['libelle']}" if f.get("dossier") else "") + (
+                f" · demande {f['demande']['numero']}" if f.get("demande") else "")
         if ep == "damos_livrer":
             r = resp.get_json(silent=True) or {}
             cible = r.get("demande") or ""
@@ -1082,10 +1093,16 @@ def clients_supprimer():
         return jsonify({"error": "Confirmation manquante."}), 400
     _fs_init()
     try:
-        n = demandes.anonymiser_client(FS_DB, FS_FILES, int(b.get("id") or 0))
+        cid = int(b.get("id") or 0)
+        siennes = [d["id"] for d in demandes.lister(FS_DB, client_id=cid, limite=100000)]
+        n = demandes.anonymiser_client(FS_DB, FS_FILES, cid)
     except comptes.ErreurCompte as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"ok": True, "demandes": n})
+    try:        # ses fichiers gardés dans des projets de travail de l'onglet Damos partent avec le reste
+        projets = damos_projets.supprimer_pour_demandes(DATA_DIR, "fs", siennes)
+    except (OSError, damos_bib.ErreurDamos):
+        projets = 0
+    return jsonify({"ok": True, "demandes": n, "projets": projets})
 
 
 @app.route("/clients/niveau", methods=["POST"])
@@ -1441,9 +1458,19 @@ def _enligne_client():
     return passerelle.Client(r["url"], r["cle"])
 
 
-def _enligne(fn):
+def _enligne(fn, essai=False):
+    """Un appel à l'outil en ligne. Après une clé refusée, plus aucun appel ne part (le message dit quoi faire) tant
+    que la clé n'a pas changé — sauf essai demandé par l'utilisateur (« Enregistrer et tester »)."""
+    a = AUTOMATE
+    if a and essai:
+        a.reprendre()
+    arret = a.suspendu(_enligne_reglages()) if a else None
+    if arret:
+        return jsonify({"error": arret}), 400
     try:
         return fn()
+    except (passerelle.CleRefusee, passerelle.AccesSuspendu) as e:
+        return jsonify({"error": a.arreter(_enligne_reglages(), e) if a else str(e)}), 400
     except passerelle.ErreurPasserelle as e:
         return jsonify({"error": str(e)}), 400
 
@@ -1484,7 +1511,7 @@ def enligne_reglages_set():
 
 @app.route("/enligne/test", methods=["POST"])
 def enligne_test():
-    return _enligne(lambda: jsonify(_enligne_client().etat()))
+    return _enligne(lambda: jsonify(_enligne_client().etat()), essai=True)
 
 
 @app.route("/enligne/synchroniser", methods=["POST"])
@@ -3238,7 +3265,7 @@ def damos_analyser(ident):
                                   "meme_taille": len(cible) == len(projet["binaire"]),
                                   "base": damos_bib.base_cible(DATA_DIR, projet, sha),
                                   "forme": damos_bib.info_cible(DATA_DIR, sha).get("forme", "bin"),
-                                  "demande": damos_bib.demande_liee(DATA_DIR, sha)},
+                                  "demande": damos_bib.demande_liee(DATA_DIR, sha), "projet": _projet_de(ident, sha)},
                         "source": projet["source"],
                         "bilan": recherche.bilan(resultats), "lignes": damos_bib.lignes(projet, resultats, modifs, cible),
                         "dossiers": damos_bib.dossiers_utilises(projet),
@@ -3322,6 +3349,88 @@ def damos_reporter(ident):
         return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "modifs": _damos_modifs(ident, sha)} | fait)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
+
+
+# --- projets de travail : un fichier à modifier, ses retouches et des notes, gardés au-delà de 48 h ---
+
+def _projet_de(ident, sha):
+    """La fiche du projet de travail de ce fichier déposé, ou None."""
+    pid = damos_projets.pour_cible(DATA_DIR, ident, sha)
+    try:
+        return damos_projets.fiche(DATA_DIR, pid) if pid else None
+    except damos_bib.ErreurDamos:
+        return None
+
+
+def _projet_dossier(b):
+    """Le dossier de l'atelier auquel rattacher un projet : {id, libelle} relu dans la base, None, ou False (inchangé)."""
+    if "dossier_id" not in b:
+        return False
+    try:
+        d = dos.get(DB_PATH, int(b["dossier_id"])) if b["dossier_id"] not in (None, "", 0) else None
+    except (TypeError, ValueError):
+        d = None
+    if not d:
+        return None
+    return {"id": d["id"], "libelle": " · ".join(x for x in (d.get("client_name") or d.get("company"), d.get("plate"), d.get("vehicle_label")) if x)}
+
+
+@app.route("/damos/projets")
+def damos_projets_liste():
+    if not _damos_autorise():
+        return jsonify({"projets": []})
+    dossier = request.args.get("dossier")
+    return jsonify({"projets": damos_projets.lister(DATA_DIR, int(dossier) if dossier and dossier.isdigit() else None)})
+
+
+@app.route("/damos/<ident>/projet", methods=["POST"])
+def damos_projet_enregistrer(ident):
+    """Garde le fichier à modifier et ses retouches comme projet de travail (ou met à jour son projet)."""
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    try:
+        f = damos_projets.enregistrer(DATA_DIR, ident, request.args.get("cible") or "", str(b.get("fichier") or ""), b.get("nom"),
+                                      b.get("notes"), _projet_dossier(b) or None, _auteur_nom())
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "projet": f})
+
+
+@app.route("/damos/projets/<pid>", methods=["POST"])
+def damos_projet_modifier(pid):
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    try:
+        f = damos_projets.modifier_fiche(DATA_DIR, pid, b.get("nom"), b.get("notes"), _projet_dossier(b))
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    return jsonify({"ok": True, "projet": f})
+
+
+@app.route("/damos/projets/<pid>/ouvrir", methods=["POST"])
+def damos_projet_ouvrir(pid):
+    """Redépose le fichier du projet avec ses retouches ; l'onglet Damos n'a plus qu'à le rechercher."""
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        f = damos_projets.ouvrir(DATA_DIR, pid)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e) if "Damos introuvable" not in str(e) else
+                        "Le Damos de ce projet n'est plus dans la bibliothèque : réimporte-le, le projet se rouvrira."}), 400
+    return jsonify({"ok": True, "projet": f, "cible": {"sha": f["sha"], "nom": f["fichier"]}})
+
+
+@app.route("/damos/projets/<pid>/supprimer", methods=["POST"])
+def damos_projet_supprimer(pid):
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        f = damos_projets.supprimer(DATA_DIR, pid)
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    return jsonify({"ok": True, "projet": f})
 
 
 # --- Damos et fileservice : ouvrir le fichier d'une demande dans l'éditeur, y livrer le fichier retouché ---
