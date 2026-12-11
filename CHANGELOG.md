@@ -3,6 +3,12 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.89.0
+**Réglages : choix du modèle d'IA**
+- Liste **Modèle d'IA** (Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.2, Sonnet 4.6, ou un identifiant saisi à la
+  main) pour toutes les fonctions d'IA, et une seconde liste pour la traduction des descriptions.
+- Rien ne change tant que rien n'est choisi. « Tester » essaie la clé avec les modèles choisis.
+
 ## v1.88.0
 **Onglet Damos : traduction des descriptions en français (désactivée de base)**
 - Une case, réservée à l'administrateur et décochée à l'installation, autorise la traduction des descriptions par

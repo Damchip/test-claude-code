@@ -9,11 +9,29 @@ n'est configurée, on retourne un résumé généré localement (mode 100% hors-
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 
 API_URL = "https://api.anthropic.com/v1/messages"
-MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6")
+MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6")          # le modèle tant que rien n'est choisi dans les réglages
+
+# Les modèles proposés dans les réglages (identifiant, nom, tarif indicatif en $ par million de jetons, entrée / sortie,
+# relevé en décembre 2026 — la facture suit le tarif du jour). Un autre identifiant peut être saisi à la main.
+MODELES = [
+    ("claude-haiku-5-5", "Claude Haiku 5.5", "le plus rapide et le moins cher — à partir de 0,10 $ / 0,50 $"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5", "2 $ / 10 $"),
+    ("claude-opus-5-5", "Claude Opus 5.5", "4 $ / 20 $"),
+    ("claude-fable-5-2", "Claude Fable 5.2", "le plus capable et le plus cher — 8 $ / 40 $"),
+    ("claude-sonnet-4-6", "Claude Sonnet 4.6", "le modèle d'origine de l'outil — 3 $ / 15 $"),
+]
+MODELE_VALIDE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{2,79}")
+
+
+def modele(choix=""):
+    """L'identifiant à envoyer : le choix des réglages s'il est bien formé, sinon le modèle d'origine."""
+    choix = (choix or "").strip()
+    return choix if MODELE_VALIDE.fullmatch(choix) else MODEL
 
 SYSTEM = (
     "Tu es l'assistant interne d'un atelier de reprogrammation moteur. "
@@ -70,7 +88,7 @@ def _offline_summary(payload: dict) -> str:
     return " ".join(lines)
 
 
-def explain(match_result: dict, question: str = "", history=None, api_key="") -> dict:
+def explain(match_result: dict, question: str = "", history=None, api_key="", model="") -> dict:
     payload = _sanitize(match_result)
     api_key = (api_key or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
 
@@ -88,7 +106,7 @@ def explain(match_result: dict, question: str = "", history=None, api_key="") ->
     messages.append({"role": "user", "content": user_content})
 
     body = json.dumps({
-        "model": MODEL,
+        "model": modele(model),
         "max_tokens": 700,
         "system": SYSTEM,
         "messages": messages,
@@ -129,7 +147,7 @@ SYSTEM_ZONES = (
 )
 
 
-def label_zones(summary: dict, api_key="") -> dict:
+def label_zones(summary: dict, api_key="", model="") -> dict:
     """Étiquetage sémantique des zones modifiées via l'API.
     `summary` ne contient que des métadonnées (offsets, tailles, formes, plages),
     jamais d'octets ni la base. Retourne {'online': bool, 'labels': [...], ...}."""
@@ -141,7 +159,7 @@ def label_zones(summary: dict, api_key="") -> dict:
     user_content = ("Zones modifiées (JSON, sans aucun octet brut) :\n"
                     + json.dumps(summary, ensure_ascii=False, indent=2))
     body = json.dumps({
-        "model": MODEL,
+        "model": modele(model),
         "max_tokens": 900,
         "system": SYSTEM_ZONES,
         "messages": [{"role": "user", "content": user_content}],
@@ -181,14 +199,14 @@ SYSTEM_TRADUCTION = (
 )
 
 
-def translate(textes, api_key="") -> dict:
+def translate(textes, api_key="", model="") -> dict:
     """Traduit en français une liste de descriptions (du texte seul). Retourne {'ok': True, 'textes': [...]} ou
     {'ok': False, 'error': message lisible}. Rien n'est envoyé sans clé."""
     api_key = (api_key or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
     if not api_key:
         return {"ok": False, "error": "Aucune clé d'IA : renseigne-la dans les réglages de l'outil."}
     body = json.dumps({
-        "model": MODEL,
+        "model": modele(model),
         "max_tokens": 4096,
         "system": SYSTEM_TRADUCTION,
         "messages": [{"role": "user", "content": json.dumps(list(textes), ensure_ascii=False)}],
@@ -202,6 +220,7 @@ def translate(textes, api_key="") -> dict:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         return {"ok": False, "error": "Clé d'IA refusée par le service." if e.code in (401, 403)
+                else f"Modèle d'IA « {modele(model)} » inconnu du service, ou fermé à cette clé : change-le dans les réglages." if e.code == 404
                 else "Le service d'IA demande de ralentir : réessaie dans un moment." if e.code == 429
                 else f"Le service d'IA a répondu par une erreur ({e.code})."}
     except Exception as ex:
@@ -217,13 +236,13 @@ def translate(textes, api_key="") -> dict:
     return {"ok": True, "textes": rendus}
 
 
-def ping(api_key="") -> dict:
+def ping(api_key="", model="") -> dict:
     """Vérifie qu'une clé API est valide avec une requête minimale."""
     api_key = (api_key or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
     if not api_key:
         return {"ok": False, "error": "Aucune clé fournie."}
     body = json.dumps({
-        "model": MODEL, "max_tokens": 1,
+        "model": modele(model), "max_tokens": 1,
         "messages": [{"role": "user", "content": "ping"}],
     }).encode("utf-8")
     req = urllib.request.Request(API_URL, data=body, method="POST")
@@ -232,9 +251,10 @@ def ping(api_key="") -> dict:
     req.add_header("anthropic-version", "2023-06-01")
     try:
         with urllib.request.urlopen(req, timeout=20):
-            return {"ok": True, "model": MODEL}
+            return {"ok": True, "model": modele(model)}
     except urllib.error.HTTPError as e:
-        msg = "Clé refusée" if e.code in (401, 403) else f"Erreur HTTP {e.code}"
+        msg = ("Clé refusée" if e.code in (401, 403) else f"Modèle « {modele(model)} » inconnu du service, ou fermé à cette clé" if e.code == 404
+               else f"Erreur HTTP {e.code}")
         return {"ok": False, "error": msg}
     except Exception as ex:
         return {"ok": False, "error": f"Connexion impossible : {ex}"}

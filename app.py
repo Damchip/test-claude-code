@@ -56,7 +56,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.88.0"
+APP_VERSION = "1.89.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -79,6 +79,12 @@ def save_config(cfg):
 def resolve_api_key():
     """Clé saisie dans l'UI (config locale) en priorité, sinon variable d'env."""
     return (load_config().get("api_key") or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
+
+
+def resolve_model(usage=""):
+    """Le modèle d'IA choisi dans les réglages ; pour la traduction, son propre choix s'il y en a un. "" = modèle d'origine."""
+    cfg = load_config()
+    return ((cfg.get("ai_model_traduction") if usage == "traduction" else "") or cfg.get("ai_model") or "").strip()
 
 
 # --- Clé de session : générée une fois, stockée localement (nécessaire pour
@@ -578,7 +584,7 @@ def chat():
     if not last or not last.get("result"):
         return jsonify({"error": "Analyse un fichier d'abord"}), 400
     question = (request.json or {}).get("question", "")
-    out = ai.explain(last["result"], question, last["history"], api_key=resolve_api_key())
+    out = ai.explain(last["result"], question, last["history"], api_key=resolve_api_key(), model=resolve_model())
     if question:
         last["history"].append({"role": "user", "content": question})
         last["history"].append({"role": "assistant", "content": out["text"]})
@@ -834,7 +840,7 @@ def backup_now():
 @app.route("/zones/label", methods=["POST"])
 def zones_label():
     body = request.json or {}
-    return jsonify(ai.label_zones(body, api_key=resolve_api_key()))
+    return jsonify(ai.label_zones(body, api_key=resolve_api_key(), model=resolve_model()))
 
 
 @app.route("/settings", methods=["GET"])
@@ -846,6 +852,8 @@ def settings_get():
     key = ui_key or env_key
     masked = (key[:6] + "…" + key[-4:]) if len(key) > 12 else ("•" * len(key))
     return jsonify({"has_key": bool(key), "source": source, "masked": masked,
+                    "modeles": [{"id": i, "nom": n, "note": t} for i, n, t in ai.MODELES], "modele_origine": ai.MODEL,
+                    "ai_model": (cfg.get("ai_model") or ""), "ai_model_traduction": (cfg.get("ai_model_traduction") or ""),
                     "has_password": bool(cfg.get("access_password_hash")),
                     "copier_fichiers": bool(cfg.get("copier_fichiers", False))})
 
@@ -869,6 +877,15 @@ def settings_set():
             cfg.pop("access_password_hash", None)
     if "copier_fichiers" in b:
         cfg["copier_fichiers"] = bool(b["copier_fichiers"])
+    for k in ("ai_model", "ai_model_traduction"):
+        if k in b:
+            m = str(b[k] or "").strip()
+            if m and not ai.MODELE_VALIDE.fullmatch(m):
+                return jsonify({"error": "Identifiant de modèle invalide (lettres, chiffres, points et tirets, 80 caractères au plus)."}), 400
+            if m:
+                cfg[k] = m
+            else:
+                cfg.pop(k, None)
     save_config(cfg)
     return jsonify({"ok": True})
 
@@ -2414,7 +2431,12 @@ def inbox_delete():
 
 @app.route("/settings/test", methods=["POST"])
 def settings_test():
-    return jsonify(ai.ping(api_key=resolve_api_key()))
+    r = ai.ping(api_key=resolve_api_key(), model=resolve_model())
+    autre = resolve_model("traduction")
+    if r.get("ok") and autre != resolve_model():                       # le modèle de la traduction, s'il est différent, est essayé aussi
+        t = ai.ping(api_key=resolve_api_key(), model=autre)
+        r = r | {"traduction": t.get("model")} if t.get("ok") else {"ok": False, "error": f"Traduction : {t.get('error')}"}
+    return jsonify(r)
 
 
 @app.route("/export.csv")
@@ -3224,7 +3246,7 @@ def damos_traduire(ident):
 
     def traducteur(textes):
         from matcher import ai
-        r = ai.translate(textes, resolve_api_key())
+        r = ai.translate(textes, resolve_api_key(), resolve_model("traduction"))
         if not r.get("ok"):
             raise damos_bib.ErreurDamos(r.get("error") or "Traduction impossible.")
         return r["textes"]

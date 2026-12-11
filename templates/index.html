@@ -1135,6 +1135,15 @@
       <label>Clé API
         <input id="set_key" type="password" placeholder="sk-ant-…" autocomplete="off">
       </label>
+      <label>Modèle d'IA
+        <select id="set_model"></select>
+        <input id="set_model_autre" class="hidden" type="text" maxlength="80" placeholder="identifiant du modèle, ex. claude-sonnet-5-5" autocomplete="off">
+      </label>
+      <label>Modèle pour la traduction des descriptions <span class="muted small">(gros volume : un modèle économique suffit)</span>
+        <select id="set_model_trad"></select>
+        <input id="set_model_trad_autre" class="hidden" type="text" maxlength="80" placeholder="identifiant du modèle" autocomplete="off">
+      </label>
+      <p class="muted small">Tarifs indicatifs en dollars par million de jetons (entrée / sortie), relevés en décembre 2026 : la facture suit le tarif du jour. « Tester » essaie la clé avec les modèles choisis.</p>
       <div id="set_status" class="muted small"></div>
       <div class="modal-actions">
         <button id="set_test" class="ghost">Tester</button>

@@ -547,6 +547,20 @@ rouvre. *Supprimer* efface le fichier, les retouches et les notes pour de bon. Q
 effacé (droit à l'effacement), les projets bâtis sur ses fichiers le sont aussi. Enregistrement et suppression sont
 notés au journal.
 
+### Choix du modèle d'IA
+
+Dans les réglages (⚙), sous la clé, deux listes réservées à l'administrateur :
+
+- **Modèle d'IA** — celui de toutes les fonctions d'IA de l'outil (explication d'une recherche, étiquetage des
+  zones, traduction) : Claude Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.2, Sonnet 4.6, ou **Autre identifiant…**
+  pour en saisir un à la main. Tant que rien n'est choisi, l'outil garde son modèle d'origine ;
+- **Modèle pour la traduction des descriptions** — par défaut le même ; un modèle économique suffit pour ce gros
+  volume.
+
+Les tarifs affichés sont indicatifs (relevés en décembre 2026) : la facture suit le tarif du jour. **Tester**
+essaie la clé avec les modèles choisis et dit si l'un d'eux est inconnu du service. Changer de modèle ne touche
+pas à la clé.
+
 ### Traduction des descriptions (désactivée de base)
 
 Les descriptions d'un Damos sont en anglais ou en allemand. L'outil peut les faire traduire en français par le

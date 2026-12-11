@@ -2316,10 +2316,35 @@ async function afterPackResponse(r, blob, zipName, ready) {
   }
 }
 
-/* ===================== Réglages (clé API) ===================== */
+/* ===================== Réglages (clé API, modèle d'IA) ===================== */
+// Deux listes : le modèle de toutes les fonctions d'IA, et celui de la traduction (par défaut : le même). « Autre… » ouvre un champ libre.
+function setModeles(d) {
+  if (!d.modeles) return;
+  const options = d.modeles.map(m => `<option value="${esc(m.id)}">${esc(m.nom)} — ${esc(m.note)}</option>`).join("") + '<option value="__autre">Autre identifiant…</option>';
+  const poser = (sel, champ, premier, valeur) => {
+    $(sel).innerHTML = `<option value="">${esc(premier)}</option>` + options;
+    const connu = !valeur || d.modeles.some(m => m.id === valeur);
+    $(sel).value = connu ? valeur : "__autre";
+    $(champ).value = connu ? "" : valeur;
+    $(champ).classList.toggle("hidden", connu);
+    $(sel).onchange = () => { $(champ).classList.toggle("hidden", $(sel).value !== "__autre"); if ($(sel).value === "__autre") $(champ).focus(); };
+  };
+  poser("#set_model", "#set_model_autre", `Modèle d'origine (${d.modele_origine})`, d.ai_model);
+  poser("#set_model_trad", "#set_model_trad_autre", "Le même que ci-dessus", d.ai_model_traduction);
+}
+const setModeleChoisi = (sel, champ) => $(sel).value === "__autre" ? $(champ).value.trim() : $(sel).value;
+const setReglagesIA = () => ({ ai_model: setModeleChoisi("#set_model", "#set_model_autre"), ai_model_traduction: setModeleChoisi("#set_model_trad", "#set_model_trad_autre") });
+async function setEnregistrerIA(plus) {
+  const r = await fetch("/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...setReglagesIA(), ...plus }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.error) throw new Error(d.error || "Erreur " + r.status);
+}
+
 async function refreshSettingsStatus() {
   try {
     const d = await (await fetch("/settings")).json();
+    setModeles(d);
+    $("#set_model").dataset.avant = JSON.stringify(setReglagesIA());
     const el = $("#set_status");
     if (d.has_key) {
       const src = d.source === "ui" ? "saisie dans l'app" : "variable d'environnement";
@@ -2402,28 +2427,26 @@ $("#pc_pw_save").onclick = async () => {
   await loadPortalConfig();
 };
 $("#set_save").onclick = async () => {
-  await fetch("/settings", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ api_key: $("#set_key").value }),
-  });
+  // une clé laissée vide n'est pas touchée quand seul le modèle change : pour l'effacer, « Enregistrer » sans rien changer d'autre
+  const cle = $("#set_key").value, avant = JSON.stringify(setReglagesIA());
+  try { await setEnregistrerIA(cle.trim() || avant === $("#set_model").dataset.avant ? { api_key: cle } : {}); }
+  catch (e) { $("#set_status").textContent = "Erreur : " + e.message; return; }
   $("#set_key").value = "";
   await refreshSettingsStatus();
-  $("#set_status").innerHTML += " · enregistrée";
+  $("#set_model").dataset.avant = JSON.stringify(setReglagesIA());
+  $("#set_status").innerHTML += " · enregistré";
 };
 $("#set_test").onclick = async () => {
   // sauvegarde d'abord si une clé est saisie, puis teste
-  if ($("#set_key").value.trim()) {
-    await fetch("/settings", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ api_key: $("#set_key").value }),
-    });
-    $("#set_key").value = "";
-  }
+  try { await setEnregistrerIA($("#set_key").value.trim() ? { api_key: $("#set_key").value } : {}); }
+  catch (e) { $("#set_status").textContent = "Erreur : " + e.message; return; }
+  $("#set_key").value = "";
+  $("#set_model").dataset.avant = JSON.stringify(setReglagesIA());
   $("#set_status").innerHTML = `<span class="spin"></span> test en cours…`;
   try {
     const d = await (await fetch("/settings/test", { method: "POST" })).json();
     $("#set_status").innerHTML = d.ok
-      ? `🟢 Clé valide (modèle ${esc(d.model)}).`
+      ? `🟢 Clé valide (modèle ${esc(d.model)}${d.traduction ? `, traduction : ${esc(d.traduction)}` : ""}).`
       : `🔴 ${esc(d.error || "échec")}`;
   } catch (e) { $("#set_status").textContent = "Erreur : " + e.message; }
 };
