@@ -245,6 +245,12 @@ _DEFAUTS = copy.deepcopy({"PRESTATIONS": PRESTATIONS, "SERVICES": SERVICES, "PAC
 _APPLIQUE = json.dumps({})
 
 
+def types_de(categorie, codes):
+    """Les types de solution (« Stage 1 », « E85 / Flexfuel »…) des prestations choisies, sans doublon, dans leur ordre."""
+    parcode = {p["code"]: p.get("type") for p in PRESTATIONS.get(categorie, [])}
+    return list(dict.fromkeys(parcode[c] for c in codes or [] if isinstance(c, str) and parcode.get(c)))
+
+
 def _lignes_tarifs(d):
     """(section, clé, élément, champs réglables, masquable) pour chaque élément du catalogue `d`."""
     for cat, items in d["PRESTATIONS"].items():

@@ -4719,6 +4719,7 @@ async function loadDamos(garder) {
 
 async function dmChoisir() {
   DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.histo = []; DM.refaire = []; DM.modifs = null; DM.prepare = null; DM.sel = null;
+  DM.favoris = null; $("#dm_fav_wrap").classList.add("hidden"); $("#dm_favoris").value = ""; $("#dm_fav_demande").innerHTML = "";
   DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.appris = null; DM.apprisTrouvees = null; DM.controle = null; DM.projetOuvert = false; dmControleAfficher(); dmBandeau(); dmComparaison(); dmProjetLigne();
   $("#dm_appris_out").textContent = ""; $("#dm_appris_lancer").classList.add("hidden");
   $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
@@ -4733,8 +4734,63 @@ async function dmChoisir() {
     const d = await dmJSON(`/damos/${DM.id}/cartes`);
     if (jeton !== DM.jeton) return;                      // un autre Damos a été choisi, ou une analyse lancée, entre-temps
     dmAfficher(d);
-    dmApprisCharger(); dmTravauxCharger();
+    dmApprisCharger(); dmTravauxCharger(); dmFavorisCharger();
   } catch (e) { $("#dm_liste").innerHTML = ""; $("#dm_out").textContent = e.message; }
+}
+
+/* ----- Favoris par prestation : les cartes qu'on retouche d'habitude pour une prestation ----- */
+const DM_FAV_LOT = 200;                                  // au-delà, on ne propose plus de ranger d'un coup les cartes affichées
+
+function dmFavorisPoser(d) {
+  const par = {}, carte = new Map();
+  for (const p of d.prestations) {
+    par[p] = new Set(d.favoris[p] || []);
+    for (const i of par[p]) { if (!carte.has(i)) carte.set(i, []); carte.get(i).push(p); }
+  }
+  DM.favoris = { prestations: d.prestations, par, carte };
+  const sel = $("#dm_favoris"), choix = sel.value;
+  sel.innerHTML = '<option value="">Toutes les cartes</option>' + d.prestations.map(p => `<option value="${esc(p)}">★ ${esc(p)} (${par[p].size})</option>`).join("");
+  sel.value = d.prestations.includes(choix) ? choix : "";
+  $("#dm_fav_wrap").classList.toggle("hidden", !d.prestations.length);
+  dmFavorisDemande();
+}
+
+async function dmFavorisCharger() {
+  const id = DM.id;
+  try {
+    const d = await dmJSON(`/damos/${id}/favoris`);
+    if (id !== DM.id) return;
+    dmFavorisPoser(d); dmFiltrer();
+    if (DM.detail && DM.carte != null && $("#dm_favs")) $("#dm_favs").innerHTML = dmFavorisPuces();
+  } catch (e) { /* la liste marche sans favoris */ }
+}
+
+// Les prestations de la demande d'où vient le fichier, quand le catalogue les relie à un type de solution
+function dmFavorisDeLaDemande() {
+  const t = DM.cible && DM.cible.demande && DM.cible.demande.types;
+  return DM.favoris && Array.isArray(t) ? t.filter(p => DM.favoris.prestations.includes(p)) : [];
+}
+
+function dmFavorisDemande() {
+  const avec = dmFavorisDeLaDemande().filter(p => DM.favoris.par[p].size);
+  $("#dm_fav_demande").innerHTML = avec.length ? "Pour cette demande : " + avec.map(p => `<button type="button" class="ghost sm" data-fav="${esc(p)}" title="N'afficher que tes favoris « ${esc(p)} »">★ ${esc(p)} (${DM.favoris.par[p].size})</button>`).join(" ") : "";
+}
+
+function dmFavorisPuces() {
+  if (!DM.favoris || !DM.favoris.prestations.length || DM.carte == null) return "";
+  const la = DM.favoris.carte.get(DM.carte) || [];
+  return '<span class="muted small">Favori pour</span> ' + DM.favoris.prestations.map(p => `<button type="button" class="dm-fav${la.includes(p) ? " on" : ""}" data-p="${esc(p)}" aria-pressed="${la.includes(p)}"
+    title="${la.includes(p) ? "Retirer des" : "Mettre dans les"} favoris « ${esc(p)} » (pour tous les Damos qui nomment cette carte pareil)">${la.includes(p) ? "★" : "☆"} ${esc(p)}</button>`).join(" ");
+}
+
+async function dmFavori(prestation, cartes, garder) {
+  const id = DM.id;
+  try {
+    const d = await dmJSON(`/damos/${id}/favoris`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prestation, cartes, garder }) });
+    if (id !== DM.id) return;
+    dmFavorisPoser(d); dmFiltrer();
+    if ($("#dm_favs")) $("#dm_favs").innerHTML = dmFavorisPuces();
+  } catch (e) { $("#dm_out").textContent = e.message; }
 }
 
 /* ----- Ce que la base de solutions apprend à ce Damos (PC de l'atelier uniquement) ----- */
@@ -4856,6 +4912,7 @@ function dmAfficher(d) {
   $("#dm_statut_wrap").classList.toggle("hidden", !DM.cible);
   if (!DM.cible) $("#dm_statut").value = "";
   $("#dm_csv").href = `/damos/${DM.id}/export.csv` + (DM.cible ? `?cible=${DM.cible.sha}` : "");
+  dmFavorisDemande();
   dmExport();
   dmBilan();
   dmFiltrer();
@@ -4913,6 +4970,7 @@ function dmBilan() {
 function dmFiltrer() {
   const mots = dmNorm($("#dm_q").value).split(/\s+/).filter(Boolean).map(m => ({ m, adr: dmAdresses(m), approches: dmApproches(m) }));
   const type = $("#dm_type").value, statut = $("#dm_statut").value, dossier = $("#dm_dossier").value, appris = DM.apprisCartes;
+  const fav = DM.favoris ? $("#dm_favoris").value : "", favs = fav ? DM.favoris.par[fav] : null, etoiles = DM.favoris ? DM.favoris.carte : null;
   const exacts = [], parAdresse = [], parAdresseFichier = [], approchants = [];
   let masques = 0;
   for (let k = 0; k < DM.lignes.length; k++) {
@@ -4928,7 +4986,7 @@ function dmFiltrer() {
     if (!garde) continue;
     if ((type === "cc" ? l[DM_C.type] === "valeur" : type && l[DM_C.type] !== type)
       || (statut === "autre" ? !(DM.autre && DM.autre.diff.has(l[DM_C.i])) : statut === "retouche" ? !l[DM_C.retouches] : statut === "manuel" ? !l[DM_C.manuel] : statut === "trouve" ? l[DM_C.statut] === "introuvable" : statut && l[DM_C.statut] !== statut)
-      || (dossier && !l[DM_C.dossiers].includes(+dossier)) || (appris && !appris.has(l[DM_C.i]))) { masques++; continue; }
+      || (dossier && !l[DM_C.dossiers].includes(+dossier)) || (appris && !appris.has(l[DM_C.i])) || (favs && !favs.has(l[DM_C.i]))) { masques++; continue; }
     (approche ? approchants : adresse === 2 ? parAdresseFichier : adresse ? parAdresse : exacts).push(l);
   }
   if (appris) exacts.sort((x, y) => appris.get(y[DM_C.i]).fiches - appris.get(x[DM_C.i]).fiches);   // les cartes les plus souvent touchées d'abord
@@ -4939,13 +4997,23 @@ function dmFiltrer() {
   const approx = new Set(approchants.map(l => l[DM_C.i]));
   let compte = total ? `${total} résultat${total > 1 ? "s" : ""}` + (approchants.length ? `, dont ${approchants.length} par orthographe approchante (≈)` : "")
     + (total > out.length ? ` — les ${out.length} premiers sont affichés, précise la recherche` : "") : "Aucune carte ne correspond.";
-  if (masques && (mots.length || !total)) compte += ` · ${masques} autre${masques > 1 ? "s" : ""} masquée${masques > 1 ? "s" : ""} par les filtres (type, résultat, dossier) <button type="button" class="ghost sm" id="dm_tout">Tout afficher</button>`;
+  if (masques && (mots.length || !total)) compte += ` · ${masques} autre${masques > 1 ? "s" : ""} masquée${masques > 1 ? "s" : ""} par les filtres (type, résultat, dossier, favoris) <button type="button" class="ghost sm" id="dm_tout">Tout afficher</button>`;
+  // les cartes affichées se rangent d'un coup dans les favoris d'une prestation (ou en sortent, quand on regarde ces favoris)
+  DM.favLot = null;
+  if (DM.favoris && DM.favoris.prestations.length && total && total <= DM_FAV_LOT && total < DM.lignes.length) {
+    DM.favLot = exacts.concat(parAdresse, parAdresseFichier, approchants).map(l => l[DM_C.i]);
+    const quoi = total > 1 ? `ces ${total} cartes` : "cette carte";
+    if (!DM.favoris.prestations.includes(DM.favLotChoix)) DM.favLotChoix = dmFavorisDeLaDemande()[0] || DM.favoris.prestations[0];
+    compte += fav ? ` · <button type="button" class="ghost sm" id="dm_fav_lot_retirer" title="Elles sortent des favoris « ${esc(fav)} » pour tous les Damos qui les nomment pareil">Retirer ${quoi} des favoris « ${esc(fav)} »</button>`
+      : ` · <span class="dm-fav-lot">★ Mettre ${quoi} en favoris pour <select id="dm_fav_lot">${DM.favoris.prestations.map(p => `<option${p === DM.favLotChoix ? " selected" : ""}>${esc(p)}</option>`).join("")}</select>
+        <button type="button" class="ghost sm" id="dm_fav_lot_ok">Ajouter</button></span>`;
+  }
   $("#dm_count").innerHTML = compte;
   const avecCible = !!DM.cible;
   $("#dm_liste").innerHTML = out.length ? `<table class="dm-table"><thead><tr><th>Nom</th><th>Description</th><th>Forme</th><th>Unité</th>
       <th>Adresse Damos</th>${avecCible ? "<th>Adresse fichier</th><th>Résultat</th>" : ""}${appris ? "<th>Dans ta base</th>" : ""}</tr></thead><tbody>` + out.map(l => {
-    const st = DM_STATUTS[l[DM_C.statut]], ap = appris && appris.get(l[DM_C.i]);
-    return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td><td>${esc(l[DM_C.desc])}</td>
+    const st = DM_STATUTS[l[DM_C.statut]], ap = appris && appris.get(l[DM_C.i]), et = etoiles && etoiles.get(l[DM_C.i]);
+    return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${et ? ` <span class="dm-etoile" title="Favori : ${esc(et.join(", "))}">★</span>` : ""}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td><td>${esc(l[DM_C.desc])}</td>
       <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmAdr(l[DM_C.adrDamos])}</td>`
       + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.manuel] ? ` <span class="badge dm-pastille" title="${l[DM_C.manuel] === 2 ? "Place reprise d'un fichier du même logiciel, où elle avait été fixée à la main" : "Place fixée à la main"}">à la main</span>` : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}${DM.autre && DM.autre.diff.has(l[DM_C.i]) ? ` <span class="badge dm-autre-pastille" title="Cellules différentes dans l'autre fichier">≠ ${DM.autre.diff.get(l[DM_C.i]).cellules}</span>` : ""}</td>` : "")
       + (ap ? `<td class="dm-appris"><span class="badge ${ap.fiches === DM.apprisFiches ? "ok" : ""}" title="Nombre de fiches de cette prestation qui touchent cette carte">${ap.fiches} / ${DM.apprisFiches}</span> <span class="muted small" title="Ce que les fiches y changent (${ap.cellules} cellule${ap.cellules > 1 ? "s" : ""} en médiane)">${dmApprisTexte(ap)}</span></td>` : "") + "</tr>";
@@ -5763,6 +5831,7 @@ function dmDetail() {
   $("#dm_detail").innerHTML = `
     <h3 class="dm-titre">${esc(c.nom)}</h3>
     <div class="dm-desc">${esc(c.desc)}${c.dossier ? ` <span class="muted small">· ${esc(c.dossier)}</span>` : ""}</div>
+    <div class="dm-favs" id="dm_favs">${dmFavorisPuces()}</div>
     ${DM.cible ? `<div class="dm-statut">${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""} ${DM_EXPLICATIONS[c.statut] || ""}
       ${c.adresse != null && c.statut !== "identique" ? `<span class="muted small">Confiance ${c.confiance} / 100.</span>` : ""}</div>` : ""}
     <div class="dm-faits">
@@ -5818,7 +5887,18 @@ function dmCopier(texte, message) {
 if ($("#dm_sel")) {
   $("#dm_sel").onchange = dmChoisir;
   $("#dm_q").oninput = dmFiltrer;
-  for (const id of ["dm_type", "dm_statut", "dm_dossier"]) $("#" + id).onchange = dmFiltrer;
+  for (const id of ["dm_type", "dm_statut", "dm_dossier", "dm_favoris"]) $("#" + id).onchange = dmFiltrer;
+  $("#dm_fav_demande").addEventListener("click", e => {
+    const b = e.target.closest("button[data-fav]");
+    if (!b) return;
+    $("#dm_favoris").value = b.dataset.fav; $("#dm_q").value = ""; $("#dm_type").value = ""; $("#dm_statut").value = ""; $("#dm_dossier").value = "";
+    dmFiltrer();
+  });
+  $("#dm_count").addEventListener("change", e => { if (e.target.id === "dm_fav_lot") DM.favLotChoix = e.target.value; });
+  $("#dm_detail").addEventListener("click", e => {
+    const b = e.target.closest("button.dm-fav");
+    if (b && DM.carte != null) dmFavori(b.dataset.p, [DM.carte], !b.classList.contains("on"));
+  });
   try { DM.winols = localStorage.getItem("dm_winols") === "1"; } catch (e) { /* stockage indisponible */ }
   $("#dm_winols").checked = DM.winols;
   $("#dm_winols").onchange = e => {
@@ -5827,8 +5907,14 @@ if ($("#dm_sel")) {
     dmFiltrer();
   };
   $("#dm_count").addEventListener("click", e => {
+    if (e.target.id === "dm_fav_lot_ok" && DM.favLot) return void dmFavori($("#dm_fav_lot").value, DM.favLot, true);
+    if (e.target.id === "dm_fav_lot_retirer" && DM.favLot) {
+      const p = $("#dm_favoris").value, n = DM.favLot.length;
+      if (confirm(`Retirer ${n > 1 ? `ces ${n} cartes` : "cette carte"} des favoris « ${p} » ? Elles en sortent pour tous les Damos qui les nomment pareil.`)) dmFavori(p, DM.favLot, false);
+      return;
+    }
     if (e.target.id !== "dm_tout") return;
-    for (const id of ["dm_type", "dm_statut", "dm_dossier"]) $("#" + id).value = "";
+    for (const id of ["dm_type", "dm_statut", "dm_dossier", "dm_favoris"]) $("#" + id).value = "";
     dmFiltrer();
   });
   $("#dm_liste").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (tr) dmOuvrir(+tr.dataset.i); });
@@ -5934,7 +6020,7 @@ if ($("#dm_sel")) {
   $("#dm_appris_bilan").addEventListener("click", async e => {
     const b = e.target.dataset, out = $("#dm_appris_out");
     if (b.apprisVoir) {
-      $("#dm_appris_type").value = b.apprisVoir; $("#dm_q").value = ""; $("#dm_type").value = ""; $("#dm_statut").value = ""; $("#dm_dossier").value = "";
+      $("#dm_appris_type").value = b.apprisVoir; $("#dm_q").value = ""; $("#dm_type").value = ""; $("#dm_statut").value = ""; $("#dm_dossier").value = ""; $("#dm_favoris").value = "";
       dmApprisChoix(); dmFiltrer(); $("#dm_filtres").scrollIntoView({ behavior: "smooth", block: "start" });
     } else if (b.apprisReporter && DM.cible) {
       const fd = new FormData(); fd.append("fiche", b.apprisReporter);
@@ -5994,7 +6080,7 @@ if ($("#dm_sel")) {
       if (d.travail) { DM.report.travail = Object.assign({}, d.travail, { choix: { cartes, modes, mode: $("#dm_rep_mode").value } }); dmTravauxCharger(); }
       DM.histo = []; DM.refaire = [];                                    // le report a pu réécrire des cellules de l'historique
       dmApresRetouche({ modifs: d.modifs });
-      $("#dm_statut").value = "retouche"; $("#dm_q").value = ""; dmFiltrer();
+      $("#dm_statut").value = "retouche"; $("#dm_q").value = ""; $("#dm_favoris").value = ""; dmFiltrer();
       fait.innerHTML = `<b>${d.cartes} carte${d.cartes > 1 ? "s" : ""} reportée${d.cartes > 1 ? "s" : ""}</b> (${d.cellules} cellules)`
         + (d.relues ? ` · ${d.relues} relue${d.relues > 1 ? "s" : ""} aux points de tes axes` : "")
         + (d.en_ecart ? ` · ${d.en_ecart} cellule${d.en_ecart > 1 ? "s" : ""} reportée${d.en_ecart > 1 ? "s" : ""} en écart (départ nul dans le travail : pas de pourcentage)` : "")

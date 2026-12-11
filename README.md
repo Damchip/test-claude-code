@@ -547,6 +547,21 @@ rouvre. *Supprimer* efface le fichier, les retouches et les notes pour de bon. Q
 effacé (droit à l'effacement), les projets bâtis sur ses fichiers le sont aussi. Enregistrement et suppression sont
 notés au journal.
 
+### Favoris par prestation
+
+Les cartes que tu retouches d'habitude pour une prestation se marquent une fois et se retrouvent d'un clic :
+
+- dans le détail d'une carte, les pastilles **Favori pour** (☆ Stage 1, ☆ E85 / Flexfuel, ☆ Vmax off, ☆ DTC off)
+  la mettent dans les favoris de cette prestation, ou l'en retirent ;
+- au-dessus de la liste, **★ Mettre ces N cartes en favoris pour…** range d'un coup les cartes affichées (le
+  résultat d'une recherche, les cartes retouchées, celles d'un dossier…), jusqu'à 200 ;
+- le filtre **Favoris** n'affiche que les favoris d'une prestation ; une ★ les signale dans la liste ;
+- quand le fichier vient d'une demande, **Pour cette demande** propose les favoris de ses prestations.
+
+Un favori suit le **nom** de la carte : il vaut pour tous les Damos qui la nomment pareil, donc pour une autre
+version du même logiciel sans rien refaire. Les prestations sont celles du catalogue. Rien n'est lu dans la base
+de solutions : la fonction marche aussi sur l'outil en ligne.
+
 ### Rapport des retouches
 
 Dans le bandeau des retouches :

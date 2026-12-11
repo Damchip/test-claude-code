@@ -28,6 +28,7 @@ import catalogue
 import comptes
 import damos_appris
 import damos_projets
+import damos_favoris
 import damos_travaux
 import damos_bib
 import demandes
@@ -54,7 +55,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.86.0"
+APP_VERSION = "1.87.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3235,6 +3236,24 @@ def damos_cartes(ident):
                         "base": projet["base"], "taille_binaire": len(projet["binaire"]), "source": projet["source"]})
 
 
+@app.route("/damos/<ident>/favoris", methods=["GET", "POST"])
+def damos_favoris_route(ident):
+    """Les cartes favorites de ce Damos, par prestation. POST {prestation, cartes: [indices], garder} en met ou en retire."""
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        projet, _, _ = _damos_contexte(ident, "")
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    if request.method == "GET":
+        return jsonify(damos_favoris.etat(DATA_DIR, projet))
+    b = request.get_json(silent=True) or {}
+    try:
+        return jsonify(damos_favoris.marquer(DATA_DIR, projet, b.get("prestation"), b.get("cartes"), b.get("garder") is not False) | {"ok": True})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.route("/damos/reconnaitre", methods=["POST"])
 def damos_reconnaitre():
     """Dépose un fichier et classe les Damos de la bibliothèque du plus au moins ressemblant."""
@@ -3512,7 +3531,8 @@ def _damos_depuis_demande(origine, d, contenu):
         sha = damos_bib.deposer_cible(DATA_DIR, contenu)
         lien = {"origine": origine, "did": int(d["id"]), "numero": d.get("numero") or "", "societe": d.get("societe") or "",
                 "fichier_nom": d.get("fichier_nom") or "original.bin",
-                "prestations": " + ".join(z["nom"] for z in d.get("lignes") or [] if z.get("credits", 0) > 0)}
+                "prestations": " + ".join(z["nom"] for z in d.get("lignes") or [] if z.get("credits", 0) > 0),
+                "types": catalogue.types_de(d.get("categorie"), d.get("prestations") if isinstance(d.get("prestations"), list) else [])}
         damos_bib.lier_demande(DATA_DIR, sha, lien)
         return jsonify({"cible": {"sha": sha, "nom": lien["fichier_nom"]}, "demande": lien, "damos": damos_bib.reconnaitre(DATA_DIR, sha)})
     except damos_bib.ErreurDamos as e:

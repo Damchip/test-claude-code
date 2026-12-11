@@ -3,6 +3,14 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.87.0
+**Onglet Damos : favoris par prestation**
+- Une carte se marque favorite pour une prestation (Stage 1, E85 / Flexfuel, Vmax off, DTC off) depuis son détail,
+  ou par lot : les cartes affichées (recherche, retouchées, dossier…) se rangent d'un coup.
+- Filtre **Favoris**, ★ dans la liste, et — quand le fichier vient d'une demande — les favoris de ses prestations
+  proposés en un clic.
+- Un favori suit le nom de la carte : il vaut pour tous les Damos qui la nomment pareil.
+
 ## v1.86.0
 **Onglet Damos : rapport des retouches**
 - **Rapport** : une page à imprimer ou à enregistrer en PDF — fichier, Damos, demande ou projet, notes, contrôle

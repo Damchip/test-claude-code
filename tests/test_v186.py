@@ -83,6 +83,12 @@ class RapportTests(unittest.TestCase):
         self.assertEqual(next(l for l in lignes if l[4] == "axe X")[5:12], ["", "2", "", "", n(self.x[1]), n(self.x[1] + 1), "1"])
         self.assertTrue(all("." not in x for l in lignes for x in l[7:]))                # virgule décimale partout
 
+    def test_csv_jamais_de_formule(self):
+        carte = {"nom": "=HYPERLINK(\"http://x\")", "desc": "+cmd|' /C calc'!A0; suite", "unite": "@u", "adresse": 16,
+                 "axes": [], "cellules": [{"ligne": 0, "col": 0, "x": -40.0, "y": None, "avant": -1.5, "apres": 2.0, "ecart": 3.5, "pct": None}]}
+        ligne = damos_bib.rapport_csv({"cartes": [carte], "base": 0}).split("\r\n")[1]
+        self.assertTrue(ligne.startswith("\"'=HYPERLINK(\"\"http://x\"\")\";\"'+cmd|' /C calc'!A0; suite\";'@u;0x10;cellule;1;1;-40;;-1,5;2;3,5;"), ligne)
+
     def test_page_a_imprimer(self):
         self.retoucher()
         damos_projets.enregistrer(self.d, self.id, self.sha, "Clio.bin", "Clio de M. Martin", "Avance +1 à bas régime.\n<script>alert(1)</script>", {"id": 3, "libelle": "Martin · AB-123-CD"})
