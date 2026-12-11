@@ -4606,7 +4606,7 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null, projets: [], projetOuvert: false, projetMessage: "" };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null, projets: [], projetOuvert: false, projetMessage: "", histo: [], refaire: [], graphe: false };
 const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15, manuel: 16 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
@@ -4718,7 +4718,7 @@ async function loadDamos(garder) {
 }
 
 async function dmChoisir() {
-  DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.modifs = null; DM.prepare = null; DM.sel = null;
+  DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.histo = []; DM.refaire = []; DM.modifs = null; DM.prepare = null; DM.sel = null;
   DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.appris = null; DM.apprisTrouvees = null; DM.controle = null; DM.projetOuvert = false; dmControleAfficher(); dmBandeau(); dmComparaison(); dmProjetLigne();
   $("#dm_appris_out").textContent = ""; $("#dm_appris_lancer").classList.add("hidden");
   $("#dm_detail").innerHTML = ""; $("#dm_bilan").innerHTML = ""; $("#dm_out").textContent = "";
@@ -5119,7 +5119,7 @@ async function dmAnalyser(fd) {
     const d = await dmJSON(`/damos/${DM.id}/analyser`, { method: "POST", body: fd });
     if (jeton !== DM.jeton) return;
     DM.cible = d.cible; DM.carte = null; $("#dm_detail").innerHTML = ""; $("#dm_out").textContent = "";
-    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.controle = null; DM.livre = null; dmControleAfficher(); dmBandeau(); dmComparaison();
+    DM.modifs = d.modifs || null; DM.prepare = null; DM.sel = null; DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.controle = null; DM.livre = null; DM.histo = []; DM.refaire = []; dmControleAfficher(); dmBandeau(); dmComparaison();
     $("#dm_seul").classList.remove("hidden");
     dmAfficher(d);
     dmProjetLigne(); dmProjetsAfficher();
@@ -5257,18 +5257,143 @@ async function dmRetoucher(op) {
     if (op !== "fixer" && op !== "retablir" && v == null) continue;
     cellules.push([r, k, op === "retablir" ? null : op === "fixer" ? x : op === "ajouter" ? v + x : v * (1 + x / 100)]);
   }
-  if (!cellules.length) return;
+  await dmEcrire(cellules);
+}
+
+/* ----- Confort de l'éditeur : annuler / refaire, coller un bloc, interpoler, lisser, graphique ----- */
+const DM_HISTO_MAX = 100;
+
+/* Écrit des cellules [[ligne, colonne, valeur ou null]] dans la carte ouverte et retient de quoi annuler.
+   sens : undefined (retouche), "annuler" ou "refaire" (l'historique est alors tenu par l'appelant). */
+async function dmEcrire(cellules, message, sens) {
+  const c = DM.detail, out = $("#dm_ed_out");
+  if (!cellules.length) return false;
   let confirme = DM.confirmees.has(c.i);
   if (c.statut === "deduite" && !confirme) {
-    if (!confirm("La position de cette carte dans ton fichier n'est pas prouvée (« position déduite »).\nVérifie que les valeurs affichées sont bien les siennes avant de la modifier.\n\nModifier quand même ?")) return;
+    if (!confirm("La position de cette carte dans ton fichier n'est pas prouvée (« position déduite »).\nVérifie que les valeurs affichées sont bien les siennes avant de la modifier.\n\nModifier quand même ?")) return false;
     confirme = true; DM.confirmees.add(c.i);
   }
-  out.textContent = "…";
+  // ce que valent ces cellules avant : leur valeur si elles sont déjà retouchées, sinon null (« rendre l'origine »)
+  const z = c.valeurs.z_cible, zo = c.valeurs.z_origine;
+  const avant = cellules.map(([r, k]) => [r, k, zo && z[r][k] !== zo[r][k] ? z[r][k] : null]);
+  if (out) out.textContent = "…";
   try {
     const d = await postJSON(`/damos/${DM.id}/carte/${c.i}/modifier?cible=${DM.cible.sha}`, { cellules, confirme });
+    if (!sens) { DM.histo.push({ i: c.i, avant, apres: cellules }); if (DM.histo.length > DM_HISTO_MAX) DM.histo.shift(); DM.refaire = []; }
     dmApresRetouche(d);
-    $("#dm_ed_out").textContent = d.bornees ? `${d.bornees} valeur${d.bornees > 1 ? "s" : ""} ramenée${d.bornees > 1 ? "s" : ""} à la limite de la cellule.` : "";
-  } catch (e) { out.textContent = e.message; }
+    if ($("#dm_ed_out")) $("#dm_ed_out").textContent = [message || "", d.bornees ? `${d.bornees} valeur${d.bornees > 1 ? "s" : ""} ramenée${d.bornees > 1 ? "s" : ""} à la limite de la cellule.` : ""].filter(Boolean).join(" ");
+    return true;
+  } catch (e) { if ($("#dm_ed_out")) $("#dm_ed_out").textContent = e.message; return false; }
+}
+
+/* Annuler (sens "annuler") ou refaire la dernière retouche de l'éditeur, quelle que soit la carte. */
+async function dmRevenir(sens) {
+  const pile = sens === "annuler" ? DM.histo : DM.refaire, autre = sens === "annuler" ? DM.refaire : DM.histo;
+  const pas = pile[pile.length - 1];
+  if (!pas || !DM.cible) return;
+  if (DM.detail == null || DM.detail.i !== pas.i) { await dmOuvrir(pas.i); if (!DM.detail || DM.detail.i !== pas.i) return; }
+  pile.pop();
+  const n = pas.apres.length;
+  if (await dmEcrire(sens === "annuler" ? pas.avant : pas.apres, `${sens === "annuler" ? "Annulé" : "Refait"} : ${n} cellule${n > 1 ? "s" : ""}.`, sens)) autre.push(pas);
+  else pile.push(pas);
+  dmHistoBoutons();
+}
+
+function dmHistoBoutons() {
+  if ($("#dm_ed_annuler")) $("#dm_ed_annuler").disabled = !DM.histo.length;
+  if ($("#dm_ed_refaire")) $("#dm_ed_refaire").disabled = !DM.refaire.length;
+}
+
+/* Un bloc copié d'un tableur (lignes séparées par des retours, cellules par des tabulations ou des « ; »). */
+function dmBlocColle(texte) {
+  const lignes = texte.replace(/\r/g, "").replace(/\n+$/, "").split("\n");
+  if (lignes.length < 2 && !/[\t;]/.test(lignes[0] || "")) return null;          // une seule valeur : le collage ordinaire suffit
+  const sep = lignes.some(l => l.includes("\t")) ? "\t" : ";";
+  return lignes.map(l => l.split(sep).map(t => { const n = parseFloat(t.replace(/\s/g, "").replace(",", ".")); return Number.isFinite(n) ? n : null; }));
+}
+
+async function dmColler(texte) {
+  const c = DM.detail, q = dmRect();
+  let bloc = dmBlocColle(texte);
+  if (!bloc || !q) return false;
+  let note = "";
+  if (bloc.length === c.rows + 1 && bloc.every(l => l.length === c.cols + 1)) { bloc = bloc.slice(1).map(l => l.slice(1)); note = " (axes du tableau copié laissés de côté)"; }
+  const cellules = [];
+  let hors = 0;
+  bloc.forEach((ligne, dr) => ligne.forEach((v, dk) => {
+    const r = q.r1 + dr, k = q.k1 + dk;
+    if (v == null) return;
+    if (r >= c.rows || k >= c.cols) { hors++; return; }
+    cellules.push([r, k, v]);
+  }));
+  if (!cellules.length) { $("#dm_ed_out").textContent = "Rien à coller : le bloc ne contient pas de nombres."; return true; }
+  DM.sel = { r1: q.r1, k1: q.k1, r2: Math.max(...cellules.map(x => x[0])), k2: Math.max(...cellules.map(x => x[1])) };
+  await dmEcrire(cellules, `${cellules.length} cellule${cellules.length > 1 ? "s" : ""} collée${cellules.length > 1 ? "s" : ""}${note}${hors ? ` ; ${hors} hors de la carte ignorée${hors > 1 ? "s" : ""}` : ""}.`);
+  return true;
+}
+
+/* Une suite croissante de nombres peut servir de règle pour interpoler ; sinon on prend le rang des cellules. */
+function dmRegle(axe, n) {
+  const ok = axe && axe.length >= n && axe.slice(0, n).every((v, k) => v != null && (k === 0 || v > axe[k - 1]));
+  return ok ? axe : Array.from({ length: n }, (_, k) => k);
+}
+
+/* Interpole l'intérieur de la sélection entre ses bords : en ligne ou en colonne entre les deux bouts, en zone entre les quatre coins. */
+async function dmInterpoler() {
+  const c = DM.detail, q = dmRect(), out = $("#dm_ed_out"), z = c.valeurs.z_cible;
+  if (!q) { out.textContent = "Sélectionne d'abord une zone."; return; }
+  const X = dmRegle(c.valeurs.x_cible || c.valeurs.x, c.cols), Y = dmRegle(c.valeurs.y_cible || c.valeurs.y, c.rows);
+  const nr = q.r2 - q.r1, nk = q.k2 - q.k1;
+  if (nr + nk < 2 || (nr === 1 && nk === 1)) { out.textContent = "Sélectionne au moins trois cellules en ligne ou en colonne, ou une zone plus grande : les bords servent de repères."; return; }
+  const coins = [z[q.r1][q.k1], z[q.r1][q.k2], z[q.r2][q.k1], z[q.r2][q.k2]];
+  if (coins.some(v => v == null)) { out.textContent = "Un bord de la sélection n'a pas de valeur."; return; }
+  const cellules = [];
+  for (let r = q.r1; r <= q.r2; r++) for (let k = q.k1; k <= q.k2; k++) {
+    if ((r === q.r1 || r === q.r2) && (k === q.k1 || k === q.k2)) continue;       // les coins ne bougent pas
+    const u = nk ? (X[k] - X[q.k1]) / (X[q.k2] - X[q.k1]) : 0, w = nr ? (Y[r] - Y[q.r1]) / (Y[q.r2] - Y[q.r1]) : 0;
+    const haut = coins[0] + (coins[1] - coins[0]) * u, bas = coins[2] + (coins[3] - coins[2]) * u;
+    cellules.push([r, k, haut + (bas - haut) * w]);
+  }
+  await dmEcrire(cellules, `${cellules.length} cellule${cellules.length > 1 ? "s" : ""} interpolée${cellules.length > 1 ? "s" : ""} entre les ${nr && nk ? "quatre coins" : "deux bouts"}.`);
+}
+
+/* Lisse la sélection : chaque cellule se rapproche de la moyenne de ses voisines directes (haut, bas, gauche, droite). */
+async function dmLisser() {
+  const c = DM.detail, q = dmRect(), out = $("#dm_ed_out"), z = c.valeurs.z_cible;
+  if (!q) { out.textContent = "Sélectionne d'abord une zone."; return; }
+  const cellules = [];
+  for (let r = q.r1; r <= q.r2; r++) for (let k = q.k1; k <= q.k2; k++) {
+    const v = z[r][k];
+    if (v == null) continue;
+    const voisines = [[r - 1, k], [r + 1, k], [r, k - 1], [r, k + 1]].filter(([a, b]) => a >= 0 && a < c.rows && b >= 0 && b < c.cols && z[a][b] != null).map(([a, b]) => z[a][b]);
+    if (voisines.length) cellules.push([r, k, (2 * v + voisines.reduce((s, x) => s + x, 0)) / (2 + voisines.length)]);
+  }
+  await dmEcrire(cellules, `${cellules.length} cellule${cellules.length > 1 ? "s" : ""} lissée${cellules.length > 1 ? "s" : ""}.`);
+}
+
+/* Les valeurs en courbes : une ligne de la carte par courbe, en trait plein ; en pointillé, la même avant retouche. */
+function dmGraphe(c, z, zo, x, y) {
+  if (c.type === "valeur" || c.cols < 2) return "";
+  const L = 900, H = 280, mg = { g: 56, d: 14, h: 12, b: 26 };
+  const X = dmRegle(x, c.cols), pas = Math.max(1, Math.ceil(z.length / 24)), rangs = z.map((_, r) => r).filter(r => r % pas === 0);
+  let mini = Infinity, maxi = -Infinity;
+  for (const m of [z, zo || z]) for (const r of rangs) for (const v of m[r]) if (v != null) { mini = Math.min(mini, v); maxi = Math.max(maxi, v); }
+  if (!(maxi > mini)) { maxi = mini + 1; mini -= 1; }
+  const px = k => mg.g + (X[k] - X[0]) / (X[c.cols - 1] - X[0]) * (L - mg.g - mg.d), py = v => mg.h + (maxi - v) / (maxi - mini) * (H - mg.h - mg.b);
+  const trace = ligne => ligne.map((v, k) => v == null ? "" : `${px(k).toFixed(1)},${py(v).toFixed(1)}`).filter(Boolean).join(" ");
+  const nombre = v => +v.toFixed(Math.abs(v) >= 100 ? 0 : 2);
+  const courbes = rangs.map((r, n) => {
+    const teinte = rangs.length > 1 ? Math.round(200 - 200 * n / (rangs.length - 1)) : 28, titre = y && y[r] != null ? `${nombre(y[r])}${c.axes.y && c.axes.y.unite ? " " + esc(c.axes.y.unite) : ""}` : `ligne ${r + 1}`;
+    const change = zo && zo[r].some((v, k) => v !== z[r][k]);
+    return (change ? `<polyline points="${trace(zo[r])}" fill="none" stroke="hsl(${teinte} 60% 55%)" stroke-width="1" stroke-dasharray="4 3" opacity=".7"/>` : "")
+      + `<polyline points="${trace(z[r])}" fill="none" stroke="hsl(${teinte} 70% 58%)" stroke-width="${change ? 2 : 1.3}"><title>${titre}</title></polyline>`;
+  }).join("");
+  const graduations = [0, 0.25, 0.5, 0.75, 1].map(t => { const v = mini + (maxi - mini) * t, yy = py(v);
+    return `<line x1="${mg.g}" x2="${L - mg.d}" y1="${yy}" y2="${yy}" stroke="currentColor" opacity=".12"/><text x="${mg.g - 6}" y="${yy + 4}" text-anchor="end" font-size="11" fill="currentColor" opacity=".7">${nombre(v)}</text>`; }).join("");
+  const reperes = [0, Math.floor((c.cols - 1) / 2), c.cols - 1].filter((k, n, t) => t.indexOf(k) === n).map(k =>
+    `<text x="${px(k)}" y="${H - 8}" text-anchor="${k === 0 ? "start" : k === c.cols - 1 ? "end" : "middle"}" font-size="11" fill="currentColor" opacity=".7">${nombre(X[k])}${x && X === x && c.axes.x && c.axes.x.unite ? " " + esc(c.axes.x.unite) : ""}</text>`).join("");
+  return `<div class="dm-graphe"><svg viewBox="0 0 ${L} ${H}" role="img" aria-label="Valeurs de la carte en courbes">${graduations}${reperes}${courbes}</svg>
+    <div class="muted small">Une courbe par ligne de la carte${pas > 1 ? ` (une ligne sur ${pas})` : ""}, du bleu (première) à l'orange (dernière) ; survole une courbe pour sa valeur d'axe.${zo ? " En pointillé : avant retouche." : ""}</div></div>`;
 }
 
 /* Après une retouche ou une annulation : la fiche, le compteur de la liste et le bandeau suivent. */
@@ -5555,6 +5680,7 @@ function dmDetail() {
         ${zA ? `<button type="button" class="${DM.vue === "autre" ? "" : "ghost"} sm" data-vue="autre">Autre fichier</button>
           <button type="button" class="${DM.vue === "ecart_autre" ? "" : "ghost"} sm" data-vue="ecart_autre" data-compte="autre">Écart avec l'autre fichier</button>` : ""}` : ""}
       <button type="button" class="ghost sm" id="dm_copie_tab">Copier le tableau</button>
+      ${c.type !== "valeur" && c.cols > 1 ? `<button type="button" class="${DM.graphe ? "" : "ghost"} sm" id="dm_graphe" title="Affiche les valeurs en courbes sous le tableau">Graphique</button>` : ""}
       <span id="dm_copie_out" class="muted small"></span>
     </div>
     ${editable ? `<div class="patch-row dm-edit">
@@ -5564,11 +5690,16 @@ function dmDetail() {
         <button type="button" class="ghost sm" data-op="pct" title="Augmenter de ce pourcentage (négatif pour diminuer)">± %</button>
         <button type="button" class="ghost sm" data-op="retablir" title="Rendre aux cellules sélectionnées leur valeur d'origine">Rétablir la sélection</button>
         <button type="button" class="ghost sm" id="dm_ed_carte" ${c.retouches ? "" : "disabled"}>Rétablir la carte</button>
+        <button type="button" class="ghost sm" id="dm_ed_interpoler" title="Recalcule l'intérieur de la sélection entre ses bords : entre les deux bouts d'une ligne ou d'une colonne, entre les quatre coins d'une zone (en suivant les axes)">Interpoler</button>
+        <button type="button" class="ghost sm" id="dm_ed_lisser" title="Rapproche chaque cellule sélectionnée de la moyenne de ses voisines">Lisser</button>
+        <button type="button" class="ghost sm" id="dm_ed_annuler" title="Annuler la dernière retouche (Ctrl+Z)" ${DM.histo.length ? "" : "disabled"}>↶ Annuler</button>
+        <button type="button" class="ghost sm" id="dm_ed_refaire" title="Refaire (Ctrl+Y)" ${DM.refaire.length ? "" : "disabled"}>↷ Refaire</button>
         <span id="dm_ed_sel" class="muted small"></span> <span id="dm_ed_out" class="muted small"></span>
       </div>
-      <div class="muted small dm-aide">Clique une cellule (glisse ou Maj+clic pour une zone), tape la valeur puis Entrée. Flèches haut/bas et Tab pour passer à la cellule voisine.${limites}
+      <div class="muted small dm-aide">Clique une cellule (glisse ou Maj+clic pour une zone), tape la valeur puis Entrée. Flèches haut/bas et Tab pour passer à la cellule voisine. Ctrl+V colle un bloc copié d'un tableur à partir de la cellule choisie ; Ctrl+Z annule, Ctrl+Y refait.${limites}
         Les cellules retouchées sont sur fond orange ; celles qui diffèrent du Damos sont encadrées.</div>` : DM.cible && c.adresse == null ? '<div class="muted small dm-aide">Carte non retrouvée dans ton fichier : elle ne peut pas être modifiée ici.</div>' : ""}
     <div class="dm-valeurs-wrap">${table}</div>
+    ${DM.graphe && !ecart ? dmGraphe(c, z, fichier && DM.vue === "fichier" && v.z_origine ? zO : null, x, y) : ""}
     ${dmRecalBloc()}`;
   for (const b of document.querySelectorAll("#dm_detail [data-compte]")) {
     const n = b.dataset.compte === "damos" ? differentes : b.dataset.compte === "autre" ? autres : retouchees;
@@ -5745,6 +5876,7 @@ if ($("#dm_sel")) {
     e.target.disabled = true; fait.textContent = "Report…";
     try {
       const d = await postJSON(`/damos/${DM.id}/report/appliquer?cible=${DM.cible.sha}`, { ori: DM.report.ori.sha, mod: DM.report.mod.sha, mode: $("#dm_rep_mode").value, modes, cartes });
+      DM.histo = []; DM.refaire = [];                                    // le report a pu réécrire des cellules de l'historique
       dmApresRetouche({ modifs: d.modifs });
       $("#dm_statut").value = "retouche"; $("#dm_q").value = ""; dmFiltrer();
       fait.innerHTML = `<b>${d.cartes} carte${d.cartes > 1 ? "s" : ""} reportée${d.cartes > 1 ? "s" : ""}</b> (${d.cellules} cellules)`
@@ -5779,8 +5911,15 @@ if ($("#dm_sel")) {
     DM.sel.r2 = +td.dataset.r; DM.sel.k2 = +td.dataset.k; dmSelection(false);
   });
   document.addEventListener("mouseup", () => { if (dmGlisse) { dmGlisse = false; dmSelection(true); } });
+  $("#dm_detail").addEventListener("paste", e => {
+    if (e.target.id !== "dm_ed_val" || !dmEditable()) return;
+    const texte = (e.clipboardData || window.clipboardData).getData("text");
+    if (dmBlocColle(texte)) { e.preventDefault(); dmColler(texte); }           // un bloc de tableur ; une valeur seule se colle comme d'habitude
+  });
   $("#dm_detail").addEventListener("keydown", e => {
     if (e.target.id !== "dm_ed_val") return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); dmRevenir("annuler"); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); dmRevenir("refaire"); return; }
     if (e.key === "Enter") { e.preventDefault(); dmRetoucher("fixer"); }
     else if (e.key === "ArrowDown") { e.preventDefault(); dmDeplacer(1, 0); }
     else if (e.key === "ArrowUp") { e.preventDefault(); dmDeplacer(-1, 0); }
@@ -5793,6 +5932,7 @@ if ($("#dm_sel")) {
       if (!confirm("Annuler toutes les retouches de ce fichier ?")) return;
       try {
         const d = await postJSON(`/damos/${DM.id}/modifs/annuler?cible=${DM.cible.sha}`, {});
+        DM.histo = []; DM.refaire = [];
         dmApresRetouche(d);
         if (DM.carte != null) dmOuvrir(DM.carte);
       } catch (err) { $("#dm_prep_out").textContent = err.message; }
@@ -5828,10 +5968,16 @@ if ($("#dm_sel")) {
   $("#dm_detail").addEventListener("click", async e => {
     if (e.target.dataset.op) { dmRetoucher(e.target.dataset.op); return; }
     if (e.target.id === "dm_ed_carte") {
-      try { dmApresRetouche(await postJSON(`/damos/${DM.id}/modifs/annuler?cible=${DM.cible.sha}`, { i: DM.detail.i })); }
-      catch (err) { $("#dm_ed_out").textContent = err.message; }
+      const z = DM.detail.valeurs.z_cible, zo = DM.detail.valeurs.z_origine || z, cellules = [];
+      z.forEach((ligne, r) => ligne.forEach((v, k) => { if (v !== zo[r][k]) cellules.push([r, k, null]); }));
+      await dmEcrire(cellules, "Carte rendue à ses valeurs d'origine.");
       return;
     }
+    if (e.target.id === "dm_ed_interpoler") { dmInterpoler(); return; }
+    if (e.target.id === "dm_ed_lisser") { dmLisser(); return; }
+    if (e.target.id === "dm_ed_annuler") { dmRevenir("annuler"); return; }
+    if (e.target.id === "dm_ed_refaire") { dmRevenir("refaire"); return; }
+    if (e.target.id === "dm_graphe") { DM.graphe = !DM.graphe; dmDetail(); return; }
     if (e.target.dataset.vue) { DM.vue = e.target.dataset.vue; dmDetail(); }
     if (e.target.id === "dm_copie_adr") dmCopier(dmPrincipale(DM.detail.adresse, true), "Adresse copiée.");
     if (e.target.id === "dm_copie_tab") {

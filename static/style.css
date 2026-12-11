@@ -614,6 +614,8 @@ table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
 .dm-projet-notes textarea{display:block;width:100%;margin-top:4px;font:inherit}
 .dm-notes{white-space:pre-wrap;max-width:420px}
 .dm-projet-actions{white-space:nowrap}
+.dm-graphe{margin:10px 0 4px}
+.dm-graphe svg{width:100%;height:auto;max-height:320px;display:block;color:var(--ink)}
 #view-damos input[type=text],#view-damos input:not([type]),#view-damos textarea{background:var(--panel);border:1px solid var(--line);color:var(--ink);border-radius:7px;padding:5px 8px;color-scheme:dark}
 #view-damos input[type=text]:focus,#view-damos input:not([type]):focus,#view-damos textarea:focus{outline:none;border-color:var(--accent)}
 .dm-valeurs td.dm-autre{outline:2px solid #5aa9ff;outline-offset:-2px}

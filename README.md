@@ -482,6 +482,20 @@ Seules les fiches des prestations du catalogue sont lues : **Stage 1, E85 / Flex
 qui en mêle une autre est laissée de côté, en entier. Une fiche dont le fichier a changé depuis est réapprise à la
 recherche suivante. *Oublier* retire ce qu'une fiche a appris, sans toucher à la base.
 
+### Confort de l'éditeur
+
+- **Annuler / Refaire** (`Ctrl+Z`, `Ctrl+Y`, ou les boutons ↶ ↷) : les cent dernières retouches de l'éditeur, quelle
+  que soit la carte — annuler ramène à la carte concernée. L'historique repart de zéro quand tu changes de fichier,
+  après *Tout annuler* et après un report.
+- **Coller un bloc** : copie des cellules dans un tableur, clique la cellule de départ, `Ctrl+V`. Virgule ou point
+  décimal ; ce qui dépasse de la carte est ignoré et compté. Un tableau copié avec *Copier le tableau* se recolle tel
+  quel : ses axes sont laissés de côté.
+- **Interpoler** : recalcule l'intérieur de la sélection entre ses bords — entre les deux bouts d'une ligne ou d'une
+  colonne, entre les quatre coins d'une zone — en suivant les valeurs des axes quand ils sont croissants.
+- **Lisser** : rapproche chaque cellule sélectionnée de la moyenne de ses voisines directes.
+- **Graphique** : les valeurs en courbes sous le tableau, une par ligne de la carte ; en pointillé, la ligne avant
+  retouche.
+
 ### Projets de travail
 
 Un fichier déposé dans l'onglet Damos, et ses retouches, sont effacés au bout de 48 h. Pour garder un travail :

@@ -3,6 +3,14 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.83.0
+**Onglet Damos : confort de l'éditeur**
+- **Annuler / Refaire** (Ctrl+Z, Ctrl+Y, boutons) sur les cent dernières retouches, d'une carte à l'autre.
+- **Coller un bloc** copié d'un tableur (Ctrl+V) à partir de la cellule choisie.
+- **Interpoler** l'intérieur d'une sélection entre ses bords, en suivant les axes ; **Lisser** une sélection.
+- **Graphique** : les valeurs en courbes sous le tableau, avec le tracé d'avant retouche en pointillé.
+- *Rétablir la carte* s'annule comme les autres retouches.
+
 ## v1.82.0
 **Onglet Damos : projets de travail**
 - *Enregistrer comme projet de travail* : le fichier à modifier, ses retouches et des notes sont gardés au-delà des
