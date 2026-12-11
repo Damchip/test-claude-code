@@ -547,6 +547,26 @@ rouvre. *Supprimer* efface le fichier, les retouches et les notes pour de bon. Q
 effacé (droit à l'effacement), les projets bâtis sur ses fichiers le sont aussi. Enregistrement et suppression sont
 notés au journal.
 
+### Traduction des descriptions (désactivée de base)
+
+Les descriptions d'un Damos sont en anglais ou en allemand. L'outil peut les faire traduire en français par le
+service d'IA (Anthropic), avec la clé d'IA déjà réglée dans l'outil (⚙) :
+
+- **rien ne part tant qu'un administrateur n'a pas coché** « Autoriser la traduction des descriptions par le
+  service d'IA » dans l'onglet Damos. La case est décochée à l'installation ; la décocher arrête tout envoi ;
+- une fois cochée, rien ne part non plus tout seul : il faut cliquer **Traduire les descriptions affichées** (les
+  cartes de la liste, recherche et filtres compris) ou **Traduire tout le Damos** (le bouton annonce le nombre de
+  descriptions et de caractères ; au-delà de 300 cartes l'outil demande confirmation, et **Arrêter** coupe en route) ;
+- **seul le texte des descriptions est envoyé** : ni le fichier, ni les valeurs, ni les noms des cartes, ni le
+  nom du Damos, ni rien d'un client ou de la base de solutions ;
+- chaque traduction est gardée sous son texte d'origine : la même description, dans une autre carte ou un autre
+  Damos, n'est ni renvoyée ni payée deux fois. Les envois sont facturés sur la clé d'IA, à l'usage ;
+- la liste et le détail affichent la traduction (l'origine reste en bulle et à côté) ; la case **Descriptions en
+  français** revient au texte d'origine ; la recherche trouve dans les deux langues.
+
+Une traduction automatique de termes techniques abrégés peut se tromper : le nom de la carte et la description
+d'origine restent la référence.
+
 ### Favoris par prestation
 
 Les cartes que tu retouches d'habitude pour une prestation se marquent une fois et se retrouvent d'un clic :

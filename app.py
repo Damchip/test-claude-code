@@ -29,6 +29,7 @@ import comptes
 import damos_appris
 import damos_projets
 import damos_favoris
+import damos_traduction
 import damos_travaux
 import damos_bib
 import demandes
@@ -55,7 +56,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.87.0"
+APP_VERSION = "1.88.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -141,7 +142,7 @@ def _refuser_requetes_inter_sites():
 
 # Actions réservées aux administrateurs quand des comptes atelier existent
 ADMIN_ENDPOINTS = {"settings_set", "portal_config_set", "clients_supprimer", "clients_credits", "clients_facture",
-                   "clients_mdp", "damos_importer", "damos_supprimer", "damos_reglage",
+                   "clients_mdp", "damos_importer", "damos_supprimer", "damos_reglage", "damos_traduction_reglage",
                    "fs_reglages_set", "clients_smtp_set", "backups_restore", "backups_import",
                    "equipe_creer", "equipe_modifier", "equipe_securite", "fs_sauvegarde_externe", "fs_sms_test",
                    "maj_etat", "maj_verifier", "maj_installer", "maj_zip", "maj_revenir", "maj_reglages",
@@ -225,6 +226,7 @@ JOURNAL_ACTIONS = {
     "clients_supprimer": "Suppression de compte (RGPD)", "clients_niveau": "Niveau client",
     "clients_mdp": "Mot de passe client modifié",
     "damos_importer": "Damos importé", "damos_supprimer": "Damos supprimé", "damos_reglage": "Damos en ligne (réglage)",
+    "damos_traduction_reglage": "Traduction des descriptions par l'IA (réglage)",
     "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main", "damos_controler": "Damos : contrôle avant envoi", "damos_livrer": "Livraison (éditeur Damos)", "damos_projet_enregistrer": "Damos : projet de travail enregistré",
     "damos_projet_supprimer": "Damos : projet de travail supprimé", "damos_travail_garder": "Damos : travail gardé",
     "damos_travail_supprimer": "Damos : travail gardé supprimé",
@@ -304,6 +306,8 @@ def _journaliser(resp):
             detail = f"{r.get('carte')} · " + (f"fixée à 0x{r.get('adresse'):X}" if r.get("fixee") and isinstance(r.get("adresse"), int) else "recalage retiré")
         if ep == "damos_reglage":
             detail = "autorisés" if (resp.get_json(silent=True) or {}).get("autorise") else "interdits"
+        if ep == "damos_traduction_reglage":
+            detail = "autorisée" if ((resp.get_json(silent=True) or {}).get("traduction") or {}).get("autorisee") else "interdite"
         qui = g.tech["nom"] if getattr(g, "tech", None) else (f"PC · {g.passerelle['nom']}" if getattr(g, "passerelle", None) else "")
         equipe.noter(FS_DB, qui, JOURNAL_ACTIONS[ep], cible, detail)
     except Exception:
@@ -3167,7 +3171,7 @@ def damos_liste():
     if _damos_autorise() and os.path.isdir(os.path.join(DATA_DIR, "damos")):
         damos_bib.purger_cibles(DATA_DIR)          # les fichiers déposés ne restent pas plus de 48 h
     return jsonify({"damos": damos_bib.lister(DATA_DIR) if _damos_autorise() else [], "autorise": _damos_autorise(),
-                    "en_ligne": PROD, "colonnes": damos_bib.COLONNES})
+                    "en_ligne": PROD, "colonnes": damos_bib.COLONNES, "traduction": _damos_traduction()})
 
 
 @app.route("/damos/reglage", methods=["POST"])
@@ -3176,6 +3180,58 @@ def damos_reglage():
     cfg["damos_en_ligne"] = bool((request.json or {}).get("en_ligne"))
     save_config(cfg)
     return jsonify({"ok": True, "autorise": _damos_autorise()})
+
+
+def _damos_traduction():
+    """Ce qu'il faut pour traduire : l'accord d'un administrateur (désactivé de base) et une clé d'IA."""
+    return {"autorisee": bool(load_config().get("damos_traduction")), "cle": bool(resolve_api_key())}
+
+
+@app.route("/damos/traduction/reglage", methods=["POST"])
+def damos_traduction_reglage():
+    cfg = load_config()
+    cfg["damos_traduction"] = bool((request.get_json(silent=True) or {}).get("autorisee"))
+    save_config(cfg)
+    return jsonify({"ok": True, "traduction": _damos_traduction()})
+
+
+@app.route("/damos/<ident>/traductions")
+def damos_traductions(ident):
+    """Les descriptions déjà traduites de ce Damos, et ce qui reste à traduire. Ne contacte personne."""
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        projet, _, _ = _damos_contexte(ident, "")
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+    return _damos_json(damos_traduction.etat(DATA_DIR, projet) | _damos_traduction() | {"lot": damos_traduction.LOT})
+
+
+@app.route("/damos/<ident>/traduire", methods=["POST"])
+def damos_traduire(ident):
+    """Envoie au service d'IA les descriptions de quelques cartes (leur texte seul) et garde leurs traductions."""
+    if not _damos_autorise():
+        return _damos_refus()
+    t = _damos_traduction()
+    if not t["autorisee"]:
+        return jsonify({"error": "La traduction par le service d'IA n'est pas autorisée : un administrateur peut cocher la case dans l'onglet Damos."}), 403
+    if not t["cle"]:
+        return jsonify({"error": "Aucune clé d'IA : renseigne-la dans les réglages de l'outil."}), 400
+    try:
+        projet, _, _ = _damos_contexte(ident, "")
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+
+    def traducteur(textes):
+        from matcher import ai
+        r = ai.translate(textes, resolve_api_key())
+        if not r.get("ok"):
+            raise damos_bib.ErreurDamos(r.get("error") or "Traduction impossible.")
+        return r["textes"]
+    try:
+        return _damos_json(damos_traduction.traduire(DATA_DIR, projet, (request.get_json(silent=True) or {}).get("cartes"), traducteur) | {"ok": True})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
 
 
 @app.route("/damos/importer", methods=["POST"])

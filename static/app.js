@@ -4705,6 +4705,7 @@ async function loadDamos(garder) {
   DM.liste = d.damos;
   $("#dm_reglage").classList.toggle("hidden", !d.en_ligne);
   $("#dm_enligne").checked = d.autorise;
+  DM.tradReglage = d.traduction || { autorisee: false, cle: false };
   $("#dm_interdit").classList.toggle("hidden", d.autorise);
   $("#dm_corps").classList.toggle("hidden", !d.autorise);
   if (!d.autorise) return;
@@ -4719,6 +4720,7 @@ async function loadDamos(garder) {
 
 async function dmChoisir() {
   DM.id = $("#dm_sel").value; DM.cible = null; DM.carte = null; DM.charge = true; DM.histo = []; DM.refaire = []; DM.modifs = null; DM.prepare = null; DM.sel = null;
+  DM.trad = null; DM.tradStop = true; DM.tradEnCours = false; $("#dm_trad").classList.add("hidden"); $("#dm_trad_out").textContent = "";
   DM.favoris = null; $("#dm_fav_wrap").classList.add("hidden"); $("#dm_favoris").value = ""; $("#dm_fav_demande").innerHTML = "";
   DM.confirmees = new Set(); DM.autre = null; DM.report = null; DM.appris = null; DM.apprisTrouvees = null; DM.controle = null; DM.projetOuvert = false; dmControleAfficher(); dmBandeau(); dmComparaison(); dmProjetLigne();
   $("#dm_appris_out").textContent = ""; $("#dm_appris_lancer").classList.add("hidden");
@@ -4734,8 +4736,91 @@ async function dmChoisir() {
     const d = await dmJSON(`/damos/${DM.id}/cartes`);
     if (jeton !== DM.jeton) return;                      // un autre Damos a été choisi, ou une analyse lancée, entre-temps
     dmAfficher(d);
-    dmApprisCharger(); dmTravauxCharger(); dmFavorisCharger();
+    dmApprisCharger(); dmTravauxCharger(); dmFavorisCharger(); dmTradCharger();
   } catch (e) { $("#dm_liste").innerHTML = ""; $("#dm_out").textContent = e.message; }
+}
+
+/* ----- Traduction des descriptions par le service d'IA (sur autorisation d'un administrateur, désactivée de base) ----- */
+function dmIndexer() {
+  const t = DM.trad && DM.trad.par;
+  DM.recherche = DM.lignes.map(l => dmNorm(l[DM_C.nom] + " " + l[DM_C.desc] + (t && t.has(l[DM_C.i]) ? " " + t.get(l[DM_C.i]) : "")));   // on cherche dans les deux langues
+  const mots = new Set();
+  for (const x of DM.recherche) for (const y of x.split(/[^a-z]+/)) if (y.length >= 5) mots.add(y);
+  DM.vocabulaire = [...mots]; DM.approches = new Map();
+}
+
+const dmTraduite = i => (DM.trad && DM.trad.voir && DM.trad.par.get(i)) || "";
+
+function dmDescCellule(l) {
+  const fr = dmTraduite(l[DM_C.i]);
+  return fr ? `<td title="Description d'origine : ${esc(l[DM_C.desc])}">${esc(fr)}` : `<td>${esc(l[DM_C.desc])}`;
+}
+
+function dmDescDetail(c) {
+  const fr = dmTraduite(DM.carte);
+  return fr ? `${esc(fr)} <span class="muted small" title="Description d'origine, telle que le Damos l'écrit">· ${esc(c.desc)}</span>` : esc(c.desc);
+}
+
+function dmTradBarre() {
+  const T = DM.trad, R = T || DM.tradReglage || {};
+  $("#dm_trad").classList.toggle("hidden", !DM.id || !DM.lignes.length);
+  $("#dm_trad_ok").checked = !!R.autorisee;
+  $("#dm_trad_note").classList.toggle("hidden", !!R.autorisee);
+  const pret = !!(T && T.autorisee && T.cle && T.restantes > 0 && !DM.tradEnCours);
+  $("#dm_trad_voir_wrap").classList.toggle("hidden", !(T && T.par.size));
+  $("#dm_trad_voir").checked = !!(T && T.voir);
+  $("#dm_trad_vues").classList.toggle("hidden", !pret);
+  $("#dm_trad_tout").classList.toggle("hidden", !pret);
+  $("#dm_trad_stop").classList.toggle("hidden", !DM.tradEnCours);
+  if (pret) $("#dm_trad_tout").textContent = `Traduire tout le Damos (${T.restantes} description${T.restantes > 1 ? "s" : ""}, ${T.caracteres < 1000 ? T.caracteres : Math.round(T.caracteres / 1000) + " 000"} caractères)`;
+  if (DM.tradEnCours) return;
+  const out = $("#dm_trad_out");
+  if (T && T.autorisee && !T.cle) out.textContent = "Aucune clé d'IA : renseigne-la dans les réglages de l'outil (⚙).";
+  else if (T && T.autorisee && !T.restantes && T.par.size) out.textContent = "Toutes les descriptions de ce Damos sont traduites.";
+  else if (/^(Aucune clé|Toutes les)/.test(out.textContent)) out.textContent = "";
+}
+
+async function dmTradCharger() {
+  const id = DM.id;
+  try {
+    const d = await dmJSON(`/damos/${id}/traductions`);
+    if (id !== DM.id) return;
+    let voir = true;
+    try { voir = localStorage.getItem("dm_trad_voir") !== "0"; } catch (e) { /* stockage indisponible */ }
+    DM.trad = { autorisee: d.autorisee, cle: d.cle, lot: d.lot, restantes: d.restantes, caracteres: d.caracteres, voir, par: new Map(Object.entries(d.traductions).map(([i, t]) => [+i, t])) };
+    if (DM.trad.par.size) { dmIndexer(); dmFiltrer(); if (DM.detail && DM.carte != null) dmDetail(); }
+    dmTradBarre();
+  } catch (e) { /* la liste marche sans traduction */ }
+}
+
+// Envoie, par petits lots, les descriptions de ces cartes qui n'ont pas encore de traduction. S'arrête à la première erreur.
+async function dmTraduire(indices) {
+  const T = DM.trad, id = DM.id;
+  if (!T || DM.tradEnCours) return;
+  const avec = new Set(DM.lignes.filter(l => /\p{L}{3,}/u.test(l[DM_C.desc])).map(l => l[DM_C.i]));
+  const file = indices.filter(i => avec.has(i) && !T.par.has(i)), total = file.length, out = $("#dm_trad_out");
+  if (!total) { out.textContent = "Rien à traduire ici : ces descriptions le sont déjà, ou sont vides."; return; }
+  if (total > 300 && !confirm(`Envoyer au service d'IA (Anthropic) les descriptions de ${total} cartes ? Seul leur texte part ; la traduction est facturée sur la clé d'IA de l'outil. Tu peux arrêter en cours de route : ce qui est traduit est gardé.`)) return;
+  DM.tradEnCours = true; DM.tradStop = false; dmTradBarre();
+  let nouvelles = 0, message = "";
+  try {
+    while (file.length && !DM.tradStop && id === DM.id) {
+      const lot = [];
+      while (file.length && lot.length < T.lot) { const i = file.shift(); if (!T.par.has(i)) lot.push(i); }   // une même description sert souvent à plusieurs cartes
+      if (!lot.length) break;
+      out.textContent = `Traduction… ${total - file.length - lot.length} / ${total} cartes`;
+      const r = await dmJSON(`/damos/${id}/traduire`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cartes: lot }) });
+      if (id !== DM.id) return;
+      for (const [i, t] of Object.entries(r.traductions)) T.par.set(+i, t);
+      T.restantes = r.restantes; T.caracteres = r.caracteres; nouvelles += r.nouvelles;
+      file.unshift(...r.reportees);                        // trop de texte d'un coup : le reste du lot repasse
+      dmIndexer(); dmFiltrer();
+    }
+    message = `${nouvelles} description${nouvelles > 1 ? "s" : ""} traduite${nouvelles > 1 ? "s" : ""}` + (DM.tradStop && file.length ? " — arrêté à ta demande." : ".");
+  } catch (e) { message = e.message + (nouvelles ? ` — ${nouvelles} traduction${nouvelles > 1 ? "s" : ""} gardée${nouvelles > 1 ? "s" : ""}.` : ""); }
+  if (id !== DM.id) return;
+  DM.tradEnCours = false; out.textContent = message; dmTradBarre();
+  if (DM.detail && DM.carte != null && nouvelles) dmDetail();
 }
 
 /* ----- Favoris par prestation : les cartes qu'on retouche d'habitude pour une prestation ----- */
@@ -4895,10 +4980,7 @@ function dmMeta(m, n) {
 function dmAfficher(d) {
   DM.lignes = d.lignes;
   DM.base = d.base || 0; DM.taille = d.taille_binaire || 0; DM.source = d.source || "ols";
-  DM.recherche = d.lignes.map(l => dmNorm(l[DM_C.nom] + " " + l[DM_C.desc]));
-  const mots = new Set();
-  for (const t of DM.recherche) for (const x of t.split(/[^a-z]+/)) if (x.length >= 5) mots.add(x);
-  DM.vocabulaire = [...mots]; DM.approches = new Map();
+  dmIndexer();
   const n = { carte: 0, courbe: 0, valeur: 0 };
   for (const l of d.lignes) n[l[DM_C.type]]++;
   const m = DM.liste.find(x => x.id === DM.id);
@@ -4912,7 +4994,7 @@ function dmAfficher(d) {
   $("#dm_statut_wrap").classList.toggle("hidden", !DM.cible);
   if (!DM.cible) $("#dm_statut").value = "";
   $("#dm_csv").href = `/damos/${DM.id}/export.csv` + (DM.cible ? `?cible=${DM.cible.sha}` : "");
-  dmFavorisDemande();
+  dmFavorisDemande(); dmTradBarre();
   dmExport();
   dmBilan();
   dmFiltrer();
@@ -4998,10 +5080,11 @@ function dmFiltrer() {
   let compte = total ? `${total} résultat${total > 1 ? "s" : ""}` + (approchants.length ? `, dont ${approchants.length} par orthographe approchante (≈)` : "")
     + (total > out.length ? ` — les ${out.length} premiers sont affichés, précise la recherche` : "") : "Aucune carte ne correspond.";
   if (masques && (mots.length || !total)) compte += ` · ${masques} autre${masques > 1 ? "s" : ""} masquée${masques > 1 ? "s" : ""} par les filtres (type, résultat, dossier, favoris) <button type="button" class="ghost sm" id="dm_tout">Tout afficher</button>`;
+  DM.vus = exacts.concat(parAdresse, parAdresseFichier, approchants).map(l => l[DM_C.i]);      // toutes les cartes que les filtres gardent
   // les cartes affichées se rangent d'un coup dans les favoris d'une prestation (ou en sortent, quand on regarde ces favoris)
   DM.favLot = null;
   if (DM.favoris && DM.favoris.prestations.length && total && total <= DM_FAV_LOT && total < DM.lignes.length) {
-    DM.favLot = exacts.concat(parAdresse, parAdresseFichier, approchants).map(l => l[DM_C.i]);
+    DM.favLot = DM.vus;
     const quoi = total > 1 ? `ces ${total} cartes` : "cette carte";
     if (!DM.favoris.prestations.includes(DM.favLotChoix)) DM.favLotChoix = dmFavorisDeLaDemande()[0] || DM.favoris.prestations[0];
     compte += fav ? ` · <button type="button" class="ghost sm" id="dm_fav_lot_retirer" title="Elles sortent des favoris « ${esc(fav)} » pour tous les Damos qui les nomment pareil">Retirer ${quoi} des favoris « ${esc(fav)} »</button>`
@@ -5013,7 +5096,7 @@ function dmFiltrer() {
   $("#dm_liste").innerHTML = out.length ? `<table class="dm-table"><thead><tr><th>Nom</th><th>Description</th><th>Forme</th><th>Unité</th>
       <th>Adresse Damos</th>${avecCible ? "<th>Adresse fichier</th><th>Résultat</th>" : ""}${appris ? "<th>Dans ta base</th>" : ""}</tr></thead><tbody>` + out.map(l => {
     const st = DM_STATUTS[l[DM_C.statut]], ap = appris && appris.get(l[DM_C.i]), et = etoiles && etoiles.get(l[DM_C.i]);
-    return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${et ? ` <span class="dm-etoile" title="Favori : ${esc(et.join(", "))}">★</span>` : ""}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td><td>${esc(l[DM_C.desc])}</td>
+    return `<tr data-i="${l[DM_C.i]}" class="${DM.carte === l[DM_C.i] ? "sel" : ""}"><td class="dm-nom">${esc(l[DM_C.nom])}${et ? ` <span class="dm-etoile" title="Favori : ${esc(et.join(", "))}">★</span>` : ""}${approx.has(l[DM_C.i]) ? ' <span class="badge" title="Trouvée par orthographe approchante : le Damos ne l\'écrit pas comme toi">≈</span>' : ""}</td>${dmDescCellule(l)}</td>
       <td>${dmDims(l)}</td><td>${esc(l[DM_C.unite])}</td><td class="dm-adr">${dmAdr(l[DM_C.adrDamos])}</td>`
       + (avecCible ? `<td class="dm-adr">${dmAdr(l[DM_C.adr], true)}</td><td>${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""}${l[DM_C.axes] === "partiel" ? ' <span class="badge danger" title="Un axe au moins n\'a pas été retrouvé">axe ?</span>' : ""}${l[DM_C.manuel] ? ` <span class="badge dm-pastille" title="${l[DM_C.manuel] === 2 ? "Place reprise d'un fichier du même logiciel, où elle avait été fixée à la main" : "Place fixée à la main"}">à la main</span>` : ""}${l[DM_C.retouches] ? ` <span class="badge dm-pastille" title="${l[DM_C.retouches]} cellule(s) retouchée(s)">retouchée</span>` : ""}${DM.autre && DM.autre.diff.has(l[DM_C.i]) ? ` <span class="badge dm-autre-pastille" title="Cellules différentes dans l'autre fichier">≠ ${DM.autre.diff.get(l[DM_C.i]).cellules}</span>` : ""}</td>` : "")
       + (ap ? `<td class="dm-appris"><span class="badge ${ap.fiches === DM.apprisFiches ? "ok" : ""}" title="Nombre de fiches de cette prestation qui touchent cette carte">${ap.fiches} / ${DM.apprisFiches}</span> <span class="muted small" title="Ce que les fiches y changent (${ap.cellules} cellule${ap.cellules > 1 ? "s" : ""} en médiane)">${dmApprisTexte(ap)}</span></td>` : "") + "</tr>";
@@ -5830,7 +5913,7 @@ function dmDetail() {
   const limites = c.mini != null && c.maxi != null ? ` Valeurs possibles : de ${dmNombre(c.mini, c.decimales)} à ${dmNombre(c.maxi, c.decimales)}${c.pas && c.pas !== 1 ? `, par pas de ${+c.pas.toPrecision(6)}` : ""}.` : "";
   $("#dm_detail").innerHTML = `
     <h3 class="dm-titre">${esc(c.nom)}</h3>
-    <div class="dm-desc">${esc(c.desc)}${c.dossier ? ` <span class="muted small">· ${esc(c.dossier)}</span>` : ""}</div>
+    <div class="dm-desc">${dmDescDetail(c)}${c.dossier ? ` <span class="muted small">· ${esc(c.dossier)}</span>` : ""}</div>
     <div class="dm-favs" id="dm_favs">${dmFavorisPuces()}</div>
     ${DM.cible ? `<div class="dm-statut">${st ? `<span class="badge ${st[0]}">${st[1]}</span>` : ""} ${DM_EXPLICATIONS[c.statut] || ""}
       ${c.adresse != null && c.statut !== "identique" ? `<span class="muted small">Confiance ${c.confiance} / 100.</span>` : ""}</div>` : ""}
@@ -5918,6 +6001,25 @@ if ($("#dm_sel")) {
     dmFiltrer();
   });
   $("#dm_liste").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (tr) dmOuvrir(+tr.dataset.i); });
+  $("#dm_trad_ok").onchange = async e => {
+    try {
+      const r = await postJSON("/damos/traduction/reglage", { autorisee: e.target.checked });
+      DM.tradReglage = r.traduction;
+      if (DM.trad) { DM.trad.autorisee = r.traduction.autorisee; DM.trad.cle = r.traduction.cle; }
+      $("#dm_trad_out").textContent = "";
+    } catch (err) { $("#dm_trad_out").textContent = err.message; }
+    dmTradBarre();
+  };
+  $("#dm_trad_voir").onchange = e => {
+    if (!DM.trad) return;
+    DM.trad.voir = e.target.checked;
+    try { localStorage.setItem("dm_trad_voir", DM.trad.voir ? "1" : "0"); } catch (err) { /* stockage indisponible */ }
+    dmFiltrer();
+    if (DM.detail && DM.carte != null) dmDetail();
+  };
+  $("#dm_trad_vues").onclick = () => dmTraduire(DM.vus || []);
+  $("#dm_trad_tout").onclick = () => dmTraduire(DM.lignes.map(l => l[DM_C.i]));
+  $("#dm_trad_stop").onclick = () => { DM.tradStop = true; };
   $("#dm_enligne").onchange = async e => {
     try { await postJSON("/damos/reglage", { en_ligne: e.target.checked }); DM.charge = false; loadDamos(); }
     catch (err) { e.target.checked = !e.target.checked; $("#dm_out").textContent = err.message; }

@@ -85,6 +85,7 @@ class FavorisTests(unittest.TestCase):
             e = damos_favoris.etat(self.d, self.p)
             self.assertEqual(sorted(e["favoris"]), sorted(damos_favoris.prestations()))
             self.assertNotIn("FAP off", e["favoris"])
+            self.assertNotIn("FAP off", damos_favoris.lire(self.d))
         self.assertEqual(e["favoris"]["Vmax off"], [self.ix("CARTE_3_1")])
 
     def test_routes(self):

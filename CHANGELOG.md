@@ -3,6 +3,14 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.88.0
+**Onglet Damos : traduction des descriptions en français (désactivée de base)**
+- Une case, réservée à l'administrateur et décochée à l'installation, autorise la traduction des descriptions par
+  le service d'IA. Sans elle, rien ne part.
+- **Traduire les descriptions affichées** ou **tout le Damos**, par petits lots, avec arrêt possible. Seul le texte
+  des descriptions est envoyé ; une description déjà traduite n'est jamais renvoyée.
+- La liste et le détail affichent la traduction, l'origine reste visible ; la recherche trouve dans les deux langues.
+
 ## v1.87.0
 **Onglet Damos : favoris par prestation**
 - Une carte se marque favorite pour une prestation (Stage 1, E85 / Flexfuel, Vmax off, DTC off) depuis son détail,

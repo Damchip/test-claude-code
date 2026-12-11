@@ -743,6 +743,16 @@
           <label id="dm_a2l_ded_wrap" class="dm-case hidden"><input type="checkbox" id="dm_a2l_ded"> avec les positions déduites (marquées « à vérifier »)</label>
           <span id="dm_a2l_out" class="muted small"></span>
         </div>
+        <div id="dm_trad" class="patch-row dm-trad hidden">
+          <label class="dm-case" title="Réglage réservé à l'administrateur"><input type="checkbox" id="dm_trad_ok"> Autoriser la traduction des descriptions par le service d'IA</label>
+          <span id="dm_trad_note" class="muted small">Désactivé de base. Une fois coché, et seulement quand tu le demandes, le texte des descriptions part chez Anthropic avec la clé d'IA de l'outil
+            (facturée à l'usage) — rien d'autre : ni fichier, ni valeurs, ni client.</span>
+          <label id="dm_trad_voir_wrap" class="dm-case hidden"><input type="checkbox" id="dm_trad_voir"> Descriptions en français</label>
+          <button id="dm_trad_vues" class="ghost sm hidden" type="button" title="Les cartes de la liste ci-dessous (recherche et filtres compris) qui n'ont pas encore de traduction">Traduire les descriptions affichées</button>
+          <button id="dm_trad_tout" class="ghost sm hidden" type="button">Traduire tout le Damos</button>
+          <button id="dm_trad_stop" class="ghost sm hidden" type="button">Arrêter</button>
+          <span id="dm_trad_out" class="muted small"></span>
+        </div>
         <div class="dm-deux">
           <div class="dm-gauche">
             <div id="dm_count" class="muted small"></div>
