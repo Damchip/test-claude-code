@@ -28,6 +28,7 @@ import catalogue
 import comptes
 import damos_appris
 import damos_projets
+import damos_travaux
 import damos_bib
 import demandes
 import equipe
@@ -53,7 +54,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.84.0"
+APP_VERSION = "1.85.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -224,7 +225,8 @@ JOURNAL_ACTIONS = {
     "clients_mdp": "Mot de passe client modifié",
     "damos_importer": "Damos importé", "damos_supprimer": "Damos supprimé", "damos_reglage": "Damos en ligne (réglage)",
     "damos_preparer": "Damos : fichier retouché préparé", "damos_reporter": "Damos : travail reporté sur un fichier", "damos_recaler": "Damos : carte recalée à la main", "damos_controler": "Damos : contrôle avant envoi", "damos_livrer": "Livraison (éditeur Damos)", "damos_projet_enregistrer": "Damos : projet de travail enregistré",
-    "damos_projet_supprimer": "Damos : projet de travail supprimé",
+    "damos_projet_supprimer": "Damos : projet de travail supprimé", "damos_travail_garder": "Damos : travail gardé",
+    "damos_travail_supprimer": "Damos : travail gardé supprimé",
     "fs_reglages_set": "Réglages fileservice", "clients_smtp_set": "Réglages e-mail",
     "equipe_creer": "Compte atelier créé", "equipe_modifier": "Compte atelier modifié",
     "passerelle_livrer": "Livraison (PC atelier)", "passerelle_statut": "Changement de statut (PC atelier)",
@@ -278,6 +280,11 @@ def _journaliser(resp):
                 else "façons " + ", ".join(f"« {k} » ×{n}" for k, n in sorted(facons.items())))
             if r.get("relues"):
                 detail += f" · {r['relues']} relue(s) sur les axes du fichier"
+            if r.get("travail"):
+                detail += f" · travail gardé « {r['travail'].get('nom')} »"
+        if ep in ("damos_travail_garder", "damos_travail_supprimer"):
+            f = (resp.get_json(silent=True) or {}).get("travail") or {}
+            cible, detail = f.get("nom") or "", f"{f.get('nom_ori')} → {f.get('nom_mod')} · {len(f.get('cartes') or [])} carte(s)"
         if ep in ("damos_projet_enregistrer", "damos_projet_supprimer"):
             f = (resp.get_json(silent=True) or {}).get("projet") or {}
             cible = f.get("nom") or ""
@@ -1099,7 +1106,7 @@ def clients_supprimer():
     except comptes.ErreurCompte as e:
         return jsonify({"error": str(e)}), 400
     try:        # ses fichiers gardés dans des projets de travail de l'onglet Damos partent avec le reste
-        projets = damos_projets.supprimer_pour_demandes(DATA_DIR, "fs", siennes)
+        projets = damos_projets.supprimer_pour_demandes(DATA_DIR, "fs", siennes) + damos_travaux.supprimer_pour_demandes(DATA_DIR, "fs", siennes)
     except (OSError, damos_bib.ErreurDamos):
         projets = 0
     return jsonify({"ok": True, "demandes": n, "projets": projets})
@@ -3317,11 +3324,18 @@ def damos_report(ident):
         return _damos_refus()
     ori, mod = request.files.get("ori"), request.files.get("mod")
     fiche = (request.form.get("fiche") or "").strip()          # une fiche apprise de la base de solutions (PC de l'atelier)
-    if not fiche and (not ori or not mod):
+    travail = (request.form.get("travail") or "").strip()      # un travail gardé
+    if not fiche and not travail and (not ori or not mod):
         return jsonify({"error": "Choisis l'ORI et le MOD du travail à reporter."}), 400
     sha = request.args.get("cible") or ""
+    garde = None
     try:
-        if fiche:
+        if travail:
+            garde = damos_travaux.deposer(DATA_DIR, travail)
+            if garde["damos"] != ident:
+                raise damos_bib.ErreurDamos("Ce travail a été gardé pour un autre Damos.")
+            sha_ori, sha_mod, nom_ori, nom_mod = garde["sha_ori"], garde["sha_mod"], garde["nom_ori"], garde["nom_mod"]
+        elif fiche:
             if PROD or not fiche.isdigit():
                 raise damos_bib.ErreurDamos("La base de solutions ne se lit que sur le PC de l'atelier.")
             sha_ori, sha_mod, label = damos_appris.fichiers_fiche(DB_PATH, DATA_DIR, ident, int(fiche))
@@ -3334,7 +3348,11 @@ def damos_report(ident):
         plan = damos_bib.plan_report(DATA_DIR, ident, sha, sha_ori, sha_mod)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
-    return jsonify({"ori": {"sha": sha_ori, "nom": nom_ori}, "mod": {"sha": sha_mod, "nom": nom_mod}} | plan)
+    source = "travail" if garde else "fiche" if fiche else "fichiers"
+    if garde is None and source == "fichiers":                 # ce couple ORI / MOD est peut-être déjà gardé
+        garde = next((x for x in damos_travaux.lister(DATA_DIR, ident) if (x["sha_ori"], x["sha_mod"]) == (sha_ori, sha_mod)), None)
+    return jsonify({"ori": {"sha": sha_ori, "nom": nom_ori}, "mod": {"sha": sha_mod, "nom": nom_mod}, "source": source,
+                    "travail": garde and (garde | {"choix": damos_travaux.choix_pour(damos_bib.charger(DATA_DIR, ident), garde)})} | plan)
 
 
 @app.route("/damos/<ident>/report/appliquer", methods=["POST"])
@@ -3345,10 +3363,59 @@ def damos_reporter(ident):
     b = request.get_json(silent=True) or {}
     sha = request.args.get("cible") or ""
     try:
-        fait = damos_bib.reporter(DATA_DIR, ident, sha, b.get("ori") or "", b.get("mod") or "", b.get("cartes"), b.get("mode") or damos_bib.MODE_PROPOSE, b.get("modes"))
-        return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "modifs": _damos_modifs(ident, sha)} | fait)
+        mode = b.get("mode") or damos_bib.MODE_PROPOSE
+        fait = damos_bib.reporter(DATA_DIR, ident, sha, b.get("ori") or "", b.get("mod") or "", b.get("cartes"), mode, b.get("modes"))
+        travail = None
+        if isinstance(b.get("garder"), dict):                  # le travail est gardé avec ce qui vient d'être coché
+            g_ = b["garder"]
+            travail = damos_travaux.garder(DATA_DIR, ident, b.get("ori") or "", b.get("mod") or "", g_.get("nom"), g_.get("nom_ori"), g_.get("nom_mod"),
+                                           b.get("cartes"), mode, b.get("modes"), _auteur_nom())
+            travail = damos_travaux.reporte(DATA_DIR, travail["id"])
+        return jsonify({"ok": True, "titre": damos_bib.fiche(DATA_DIR, ident)["titre"], "modifs": _damos_modifs(ident, sha), "travail": travail} | fait)
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
+
+
+# --- travaux gardés : un travail (ORI + MOD), ses cartes cochées et leurs façons, à reporter sur d'autres fichiers ---
+
+@app.route("/damos/<ident>/travaux")
+def damos_travaux_liste(ident):
+    if not _damos_autorise():
+        return jsonify({"travaux": []})
+    return jsonify({"travaux": damos_travaux.lister(DATA_DIR, ident)})
+
+
+@app.route("/damos/<ident>/travaux", methods=["POST"])
+def damos_travail_garder(ident):
+    """Garde comme travail les retouches en cours du fichier à modifier."""
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    try:
+        f = damos_travaux.garder_retouches(DATA_DIR, ident, request.args.get("cible") or "", b.get("nom"), str(b.get("fichier") or ""), _auteur_nom())
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "travail": f})
+
+
+@app.route("/damos/travaux/<tid>", methods=["POST"])
+def damos_travail_renommer(tid):
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        return jsonify({"ok": True, "travail": damos_travaux.renommer(DATA_DIR, tid, (request.get_json(silent=True) or {}).get("nom"))})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
+
+
+@app.route("/damos/travaux/<tid>/supprimer", methods=["POST"])
+def damos_travail_supprimer(tid):
+    if not _damos_autorise():
+        return _damos_refus()
+    try:
+        return jsonify({"ok": True, "travail": damos_travaux.supprimer(DATA_DIR, tid)})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 404
 
 
 # --- projets de travail : un fichier à modifier, ses retouches et des notes, gardés au-delà de 48 h ---

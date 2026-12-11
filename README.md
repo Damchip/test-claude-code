@@ -459,6 +459,25 @@ Le report s'écrit comme des retouches de l'éditeur : tu le relis carte par car
 l'annuler, et ton fichier déposé n'est pas modifié. Reporter deux fois ne cumule pas. Les octets que le MOD change
 **hors des cartes retrouvées** (checksums, zones non décrites) ne sont pas reportés ; leur nombre est indiqué.
 
+### Travaux gardés
+
+Un travail reporté n'a plus à être recherché sur le disque la fois suivante :
+
+- sous le plan de report, la case **Garder ce travail pour les prochains fichiers** est cochée d'office, avec un nom
+  (celui du MOD, à corriger). Au clic sur *Reporter les cartes cochées*, le travail est gardé : son ORI, son MOD, les
+  **cartes cochées** et la **façon** choisie pour chacune ;
+- les travaux gardés pour le Damos choisi s'affichent en tête de *Reporter un travail existant*. *Reporter sur ce
+  fichier* refait le plan sur le fichier du jour — les états sont recalculés pour lui — avec les mêmes cartes cochées
+  et les mêmes façons ; il reste à relire et à cliquer *Reporter* ;
+- reporter de nouveau met le travail à jour (cartes, façons, compteur) ; décoche la case pour ne rien changer ;
+- **Garder comme travail**, dans le bandeau des retouches, fait la même chose à partir de tes retouches de l'éditeur :
+  l'ORI est le fichier déposé, le MOD le même avec ses retouches ;
+- les cartes sont retenues par leur nom : le travail se rejoue sur une autre version du logiciel. Une carte
+  introuvable dans le fichier du jour reste décochée.
+
+*Renommer* et *Supprimer* sont dans la liste ; un travail est gardé jusqu'à sa suppression. Un travail bâti sur le
+fichier d'une demande est effacé avec le client quand celui-ci demande l'effacement de ses données.
+
 ### Apprendre de la base de solutions
 
 *Sur le PC de l'atelier uniquement* : la base de solutions ne va pas en ligne, et ce qui en est appris non plus (gardé

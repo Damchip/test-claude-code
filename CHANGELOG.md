@@ -3,6 +3,15 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.85.0
+**Onglet Damos : travaux gardés**
+- Un travail reporté est **gardé** (case cochée d'office sous le plan) : son ORI, son MOD, les cartes cochées et la
+  façon de reporter chacune.
+- En tête de *Reporter un travail existant*, la liste des travaux gardés pour le Damos : *Reporter sur ce fichier*
+  refait le plan avec les mêmes cartes et les mêmes façons. Renommer, supprimer.
+- *Garder comme travail*, dans le bandeau des retouches : tes retouches de l'éditeur deviennent un travail à reporter.
+- Le journal du report dit quel travail a été gardé. Effacer un client efface les travaux bâtis sur ses fichiers.
+
 ## v1.84.0
 **Onglet Damos : retoucher les points d'un axe**
 - Un point d'axe rangé dans le fichier se clique dans l'en-tête du tableau et se retouche comme une cellule (fixer,

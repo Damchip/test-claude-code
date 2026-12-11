@@ -4606,7 +4606,7 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null, projets: [], projetOuvert: false, projetMessage: "", histo: [], refaire: [], graphe: false, selAxe: null };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null, projets: [], projetOuvert: false, projetMessage: "", histo: [], refaire: [], graphe: false, selAxe: null, travaux: [] };
 const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15, manuel: 16 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
@@ -4733,7 +4733,7 @@ async function dmChoisir() {
     const d = await dmJSON(`/damos/${DM.id}/cartes`);
     if (jeton !== DM.jeton) return;                      // un autre Damos a été choisi, ou une analyse lancée, entre-temps
     dmAfficher(d);
-    dmApprisCharger();
+    dmApprisCharger(); dmTravauxCharger();
   } catch (e) { $("#dm_liste").innerHTML = ""; $("#dm_out").textContent = e.message; }
 }
 
@@ -5173,6 +5173,8 @@ function dmPlanReport() {
   const n = d.cartes.length, signe = v => v == null ? "—" : (v > 0 ? "+" : "") + (+v.toFixed(4));
   const pct = v => (v > 0 ? "+" : "") + (+v.toFixed(Math.abs(v) < 10 ? 1 : 0)) + " %";
   const pcts = x => pct(x.pct_min) === pct(x.pct_max) ? pct(x.pct_min) : `de ${pct(x.pct_min)} à ${pct(x.pct_max)}`;
+  // un travail gardé revient avec ses cartes cochées et leurs façons
+  const choix = d.travail && d.travail.choix && d.travail.choix.cartes.length ? d.travail.choix : null, retenues = choix && new Set(choix.cartes);
   if (!n) { el.innerHTML = `<div class="muted small">Entre ${esc(d.ori.nom)} et ${esc(d.mod.nom)}, aucune carte de ce Damos ne diffère${d.hors_cartes ? ` (mais ${d.hors_cartes} octets diffèrent hors des cartes retrouvées)` : ""}.</div>`; return; }
   el.innerHTML = `<div class="dm-rep-tete">Entre <b>${esc(d.ori.nom)}</b> et <b>${esc(d.mod.nom)}</b>, <b>${n} carte${n > 1 ? "s" : ""}</b> de ce Damos ${n > 1 ? "changent" : "change"}.
       ${d.hors_cartes ? `<span class="muted small">${d.hors_cartes} octets changent aussi hors des cartes retrouvées (checksums, zones non décrites) : ils ne sont pas reportés.</span>` : ""}
@@ -5183,7 +5185,7 @@ function dmPlanReport() {
       let precision = "";
       if (x.etat === "axes") precision = x.relu ? "le pourcentage ou l'écart du travail est relu aux points de tes axes" : "axes illisibles ou non croissants : report cellule à cellule";
       else if (x.etat !== "identique" && x.etat !== "introuvable") precision = x.touchees_differentes ? `${x.touchees_differentes} des cellules à changer n'ont pas la même valeur de départ` : (x.differentes_de_la_source ? "mais les cellules à changer ont la même valeur de départ" : "");
-      return `<tr><td><input type="checkbox" class="dm-rep-coche" value="${x.i}" ${x.coche ? "checked" : ""} ${x.etat === "introuvable" ? "disabled" : ""}></td>
+      return `<tr><td><input type="checkbox" class="dm-rep-coche" value="${x.i}" ${(retenues ? retenues.has(x.i) && x.etat !== "introuvable" : x.coche) ? "checked" : ""} ${x.etat === "introuvable" ? "disabled" : ""}></td>
         <td class="dm-nom"><a href="#" data-ouvrir-carte="${x.i}">${esc(l[DM_C.nom] || "")}</a></td><td>${esc(l[DM_C.desc] || "")}</td>
         <td>${x.cellules} / ${x.total}</td><td class="dm-adr">${x.ecart_min === x.ecart_max ? signe(x.ecart_min) : `de ${signe(x.ecart_min)} à ${signe(x.ecart_max)}`} ${esc(l[DM_C.unite] || "")}
           ${x.pct_min == null ? "" : `<div class="muted small">${pcts(x)}</div>`}</td>
@@ -5199,7 +5201,42 @@ function dmPlanReport() {
       <button type="button" class="ghost sm" id="dm_rep_tout">Cocher tout ce qui est reportable</button>
       <button type="button" id="dm_rep_appliquer">Reporter les cartes cochées</button>
     </div>
-    <div id="dm_rep_fait" class="muted small">Une carte identique à l'ORI du travail est cochée d'office : son report est exact. Une carte qui diffère n'est pas cochée ; si tu la coches, elle reçoit le pourcentage du travail appliqué à tes valeurs — l'écart pour une carte autour de zéro, où un pourcentage n'a pas de sens. La façon se choisit carte par carte dans la dernière colonne. Le report s'ajoute aux retouches de l'éditeur : tu le relis et tu peux l'annuler.</div>`;
+    ${d.source === "fiche" ? "" : `<div class="patch-row dm-rep-garder">
+      <label class="dm-case" title="Le travail (son ORI, son MOD, les cartes cochées et leur façon) est gardé : il se reportera d'un clic sur les prochains fichiers de ce calculateur">
+        <input type="checkbox" id="dm_rep_garder" checked> ${d.travail ? "Mettre à jour le travail gardé" : "Garder ce travail pour les prochains fichiers"}</label>
+      <label>sous le nom <input type="text" id="dm_rep_nom" maxlength="120" value="${esc(d.travail ? d.travail.nom : d.mod.nom.replace(/\.[A-Za-z0-9]{1,8}$/, ""))}"></label>
+    </div>`}
+    <div id="dm_rep_fait" class="muted small">Une carte identique à l'ORI du travail est cochée d'office : son report est exact. Une carte qui diffère n'est pas cochée ; si tu la coches, elle reçoit le pourcentage du travail appliqué à tes valeurs — l'écart pour une carte autour de zéro, où un pourcentage n'a pas de sens. La façon se choisit carte par carte dans la dernière colonne. Le report s'ajoute aux retouches de l'éditeur : tu le relis et tu peux l'annuler.${choix ? " <b>Travail gardé :</b> les cartes et les façons sont celles de la dernière fois." : ""}</div>`;
+  if (choix) {
+    $("#dm_rep_mode").value = choix.mode;
+    document.querySelectorAll(".dm-rep-facon").forEach(f => { if (choix.modes[f.dataset.i]) f.value = choix.modes[f.dataset.i]; });
+  }
+}
+
+/* ----- Travaux gardés : un travail (ORI + MOD), ses cartes cochées et leurs façons, à reporter d'un clic ----- */
+async function dmTravauxCharger() {
+  const id = DM.id;
+  try { const d = await dmJSON(`/damos/${id}/travaux`); if (id === DM.id) DM.travaux = d.travaux; } catch (e) { DM.travaux = []; }
+  dmTravauxAfficher();
+}
+
+function dmTravauxAfficher() {
+  const liste = DM.travaux || [];
+  $("#dm_trav_n").textContent = liste.length ? `— ${liste.length} travail${liste.length > 1 ? "x" : ""} gardé${liste.length > 1 ? "s" : ""}`.replace("travailx", "travaux") : "";
+  $("#dm_trav").innerHTML = liste.length ? `<table class="dm-table dm-rep-table"><thead><tr><th>Travail gardé</th><th>ORI → MOD</th><th>Cartes cochées</th><th>Reporté</th><th>Dernière fois</th><th></th></tr></thead><tbody>`
+    + liste.map(f => `<tr><td><b>${esc(f.nom)}</b></td><td class="muted small">${esc(f.nom_ori)} → ${esc(f.nom_mod)}</td>
+      <td title="${esc(f.cartes.slice(0, 40).join(", "))}">${f.cartes.length}</td><td>${f.reports} fois</td><td>${dmJour(f.maj_le)}</td>
+      <td class="dm-projet-actions"><button type="button" class="sm" data-trav-reporter="${f.id}">Reporter sur ce fichier</button>
+        <button type="button" class="ghost sm" data-trav-renommer="${f.id}" data-nom="${esc(f.nom)}">Renommer</button>
+        <button type="button" class="ghost sm" data-trav-supprimer="${f.id}" data-nom="${esc(f.nom)}">Supprimer</button></td></tr>`).join("") + "</tbody></table>" : "";
+}
+
+async function dmTravailReporter(tid) {
+  const out = $("#dm_rep_out"), fd = new FormData();
+  fd.append("travail", tid);
+  out.textContent = "Lecture du travail gardé… (jusqu'à une demi-minute si le logiciel est différent)";
+  try { DM.report = await dmJSON(`/damos/${DM.id}/report?cible=${DM.cible.sha}`, { method: "POST", body: fd }); out.textContent = ""; dmPlanReport(); $("#dm_rep_plan").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+  catch (e) { out.textContent = e.message; }
 }
 
 /* ----- Éditeur : sélection de cellules et retouches du fichier à modifier ----- */
@@ -5657,6 +5694,7 @@ function dmBandeau() {
       ${m.cartes.slice(0, 12).map(x => `<button type="button" class="ghost sm" data-ouvrir="${x.i}" title="${x.cellules} cellule(s)">${esc(x.nom)}</button>`).join(" ")}${m.cartes.length > 12 ? ` <span class="muted small">et ${m.cartes.length - 12} autres (filtre « Retouchées »)</span>` : ""}</div>
     <div class="patch-row">
       <button type="button" id="dm_preparer">Préparer le fichier modifié</button>
+      <button type="button" class="ghost sm" id="dm_garder_travail" title="Garde ces retouches comme un travail : elles se reporteront d'un clic sur les prochains fichiers de ce calculateur">Garder comme travail</button>
       <button type="button" class="ghost" id="dm_controler" title="Axes, valeurs en butée, écarts forts, octets hors des cartes, checksums — et un résumé pour le dossier">Contrôler avant envoi</button>
       <button type="button" class="ghost sm" id="dm_tout_annuler">Tout annuler</button>
       <span id="dm_prep_out" class="muted small">${p ? "" : "Le fichier d'origine reste intact."}</span>
@@ -5913,6 +5951,20 @@ if ($("#dm_sel")) {
       } catch (err) { out.textContent = err.message; }
     }
   });
+  $("#dm_trav").addEventListener("click", async e => {
+    const b = e.target.dataset, out = $("#dm_rep_out");
+    try {
+      if (b.travReporter) { e.target.disabled = true; await dmTravailReporter(b.travReporter); e.target.disabled = false; }
+      else if (b.travRenommer) {
+        const nom = prompt("Nouveau nom du travail :", b.nom);
+        if (nom && nom.trim()) { await postJSON(`/damos/travaux/${b.travRenommer}`, { nom }); dmTravauxCharger(); }
+      } else if (b.travSupprimer && confirm(`Supprimer le travail gardé « ${b.nom} » ?\n\nSon ORI et son MOD sont effacés pour de bon.`)) {
+        await postJSON(`/damos/travaux/${b.travSupprimer}/supprimer`, {});
+        if (DM.report && DM.report.travail && DM.report.travail.id === b.travSupprimer) { DM.report.travail = null; DM.report.source = "fichiers"; dmPlanReport(); }
+        dmTravauxCharger();
+      }
+    } catch (err) { out.textContent = err.message; }
+  });
   $("#dm_rep_voir").onclick = async () => {
     const ori = $("#dm_rep_ori").files[0], mod = $("#dm_rep_mod").files[0], out = $("#dm_rep_out");
     if (!ori || !mod) { out.textContent = "Choisis l'ORI et le MOD du travail."; return; }
@@ -5935,7 +5987,9 @@ if ($("#dm_sel")) {
     document.querySelectorAll(".dm-rep-facon").forEach(f => { if (cartes.includes(+f.dataset.i)) modes[f.dataset.i] = f.value; });
     e.target.disabled = true; fait.textContent = "Report…";
     try {
-      const d = await postJSON(`/damos/${DM.id}/report/appliquer?cible=${DM.cible.sha}`, { ori: DM.report.ori.sha, mod: DM.report.mod.sha, mode: $("#dm_rep_mode").value, modes, cartes });
+      const d = await postJSON(`/damos/${DM.id}/report/appliquer?cible=${DM.cible.sha}`, { ori: DM.report.ori.sha, mod: DM.report.mod.sha, mode: $("#dm_rep_mode").value, modes, cartes,
+        garder: $("#dm_rep_garder") && $("#dm_rep_garder").checked ? { nom: $("#dm_rep_nom").value, nom_ori: DM.report.ori.nom, nom_mod: DM.report.mod.nom } : null });
+      if (d.travail) { DM.report.travail = Object.assign({}, d.travail, { choix: { cartes, modes, mode: $("#dm_rep_mode").value } }); dmTravauxCharger(); }
       DM.histo = []; DM.refaire = [];                                    // le report a pu réécrire des cellules de l'historique
       dmApresRetouche({ modifs: d.modifs });
       $("#dm_statut").value = "retouche"; $("#dm_q").value = ""; dmFiltrer();
@@ -5944,7 +5998,8 @@ if ($("#dm_sel")) {
         + (d.en_ecart ? ` · ${d.en_ecart} cellule${d.en_ecart > 1 ? "s" : ""} reportée${d.en_ecart > 1 ? "s" : ""} en écart (départ nul dans le travail : pas de pourcentage)` : "")
         + (d.bornees ? ` · ${d.bornees} valeur${d.bornees > 1 ? "s" : ""} ramenée${d.bornees > 1 ? "s" : ""} à la limite de la cellule` : "")
         + (d.refusees.length ? ` · ${d.refusees.length} non reportée${d.refusees.length > 1 ? "s" : ""} : ${esc(d.refusees[0].raison)}` : "")
-        + ". Relis-les dans la liste (filtre « Retouchées »), puis prépare le fichier.";
+        + ". Relis-les dans la liste (filtre « Retouchées »), puis prépare le fichier."
+        + (d.travail ? ` Travail gardé sous « ${esc(d.travail.nom)} » : il se reportera d'un clic sur les prochains fichiers.` : "");
       if (DM.carte != null) dmOuvrir(DM.carte);
     } catch (err) { fait.textContent = err.message; }
     e.target.disabled = false;
@@ -6001,6 +6056,16 @@ if ($("#dm_sel")) {
       } catch (err) { $("#dm_prep_out").textContent = err.message; }
     }
     if (e.target.id === "dm_controler") { dmControler(false); return; }
+    if (e.target.id === "dm_garder_travail") {
+      const nom = prompt("Nom du travail à garder (ces retouches se reporteront sur les prochains fichiers) :", DM.cible.nom.replace(/\.[A-Za-z0-9]{1,8}$/, ""));
+      if (!nom || !nom.trim()) return;
+      try {
+        const d = await postJSON(`/damos/${DM.id}/travaux?cible=${DM.cible.sha}`, { nom, fichier: DM.cible.nom });
+        $("#dm_prep_out").textContent = `Travail gardé sous « ${d.travail.nom} » (${d.travail.cartes.length} carte${d.travail.cartes.length > 1 ? "s" : ""}) : retrouve-le dans « Reporter un travail existant ».`;
+        dmTravauxCharger();
+      } catch (err) { $("#dm_prep_out").textContent = err.message; }
+      return;
+    }
     if (e.target.id === "dm_livrer") { dmLivrer(false); return; }
     if (e.target.id === "dm_vers_demande2") { dmVersDemande(DM.cible.demande); return; }
     if (e.target.id === "dm_preparer") {
