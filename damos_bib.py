@@ -1082,13 +1082,20 @@ def detail(projet, i, cible=None, resultats=None, modifs=None, autre=None, resul
         raise ErreurDamos("Carte trop grande pour être affichée ici.")
     v = damos.valeurs_carte(projet, c, cible, r)
     v["z_origine"], retouches = None, 0
+    v["x_origine"] = v["y_origine"] = None
     if modifs and r and r.get("adresse") is not None and v["z_cible"]:
         debut, n = r["adresse"], c["cols"] * c["rows"] * c["taille"]
-        if any(debut - 3 <= a < debut + n for a in modifs):
-            retouche = damos.valeurs_carte(projet, c, appliquer(cible, modifs), r)["z_cible"]
-            retouches = sum(1 for avant, apres in zip(v["z_cible"], retouche) for p, q in zip(avant, apres) if p != q)
+        plages = [(debut - 3, debut + n)] + [(r[k]["adresse"], r[k]["adresse"] + points * c[k]["taille"]) for k, points in (("x", c["cols"]), ("y", c["rows"]))
+                                             if "adresse" in c.get(k, {}) and (r.get(k) or {}).get("adresse") is not None]
+        if any(g <= a < d for a in modifs for g, d in plages):
+            apres = damos.valeurs_carte(projet, c, appliquer(cible, modifs), r)
+            retouche = apres["z_cible"]
+            retouches = sum(1 for avant, apres_ in zip(v["z_cible"], retouche) for p, q in zip(avant, apres_) if p != q)
             if retouches:
                 v["z_origine"], v["z_cible"] = v["z_cible"], retouche
+            for k in ("x", "y"):                                             # un axe retouché : ses points d'avant sont gardés à côté
+                if apres[k + "_cible"] != v[k + "_cible"]:
+                    v[k + "_origine"], v[k + "_cible"] = v[k + "_cible"], apres[k + "_cible"]
     mini, maxi = _etendue(c)
     v["z_autre"] = None
     if autre is not None and resultats_autre and resultats_autre[i].get("adresse") is not None:
@@ -1214,6 +1221,12 @@ def retouches_par_carte(projet, resultats, modifs, cible=None):
         a = r.get("adresse")
         if a is None:
             continue
+        for cle, points in (("x", c["cols"]), ("y", c["rows"])):                # ses points d'axe retouchés comptent aussi
+            axe, aa = c.get(cle), (r.get(cle) or {}).get("adresse")
+            if axe and "adresse" in axe and aa is not None:
+                n_axe = bisect.bisect_left(adresses, aa + points * axe["taille"]) - bisect.bisect_left(adresses, aa)
+                if n_axe:
+                    out[i] = out.get(i, 0) + n_axe
         g = bisect.bisect_left(adresses, a)
         d = bisect.bisect_left(adresses, a + c["cols"] * c["rows"] * c["taille"])
         if g == d:
@@ -1231,7 +1244,7 @@ def retouches_par_carte(projet, resultats, modifs, cible=None):
                     continue
             n += 1
         if n:
-            out[i] = n
+            out[i] = out.get(i, 0) + n
     return out
 
 
@@ -1309,6 +1322,88 @@ def modifier(data_dir, ident, sha, i, cellules, confirme=False):
         raise ErreurDamos("Trop de cellules retouchées sur ce fichier.")
     _ecrire_modifs(data_dir, ident, sha, modifs)
     return detail(projet, i, cible, resultats, modifs), bornees
+
+
+class AxePartage(ErreurDamos):
+    """L'axe à retoucher sert aussi à d'autres cartes : il faut le confirmer. `cartes` : leurs noms."""
+    def __init__(self, cartes):
+        super().__init__("Cet axe sert aussi à d'autres cartes : " + _cites(cartes) + ".")
+        self.cartes = cartes
+
+
+def modifier_axe(data_dir, ident, sha, i, cle, points, confirme=False, partage=False):
+    """Retouche des points d'un axe (« x » ou « y ») de la carte i, quand il est rangé dans le fichier.
+
+    points : [[rang, valeur]] — valeur réelle, ou None pour rendre au point sa valeur d'origine. Refusé si l'axe,
+    croissant avant, ne le serait plus après. Un axe partagé avec d'autres cartes retrouvées demande `partage`
+    (AxePartage sinon) : le changer les déplace toutes. Renvoie (fiche de la carte, nombre de valeurs bornées)."""
+    projet, cible, resultats = analyser(data_dir, ident, sha)
+    if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(projet["cartes"]):
+        raise ErreurDamos("Carte introuvable.")
+    c, r = projet["cartes"][i], resultats[i]
+    if cle not in ("x", "y"):
+        raise ErreurDamos("Axe inconnu.")
+    axe, aa = c.get(cle), (r.get(cle) or {}).get("adresse")
+    n = c["cols"] if cle == "x" else c["rows"]
+    if r.get("adresse") is None or not axe or "adresse" not in axe or aa is None:
+        raise ErreurDamos("Cet axe n'est pas rangé dans le fichier, ou n'y a pas été retrouvé : il ne peut pas être modifié.")
+    if r["statut"] == damos.DEDUITE and not confirme:
+        raise ErreurDamos("La position de cette carte n'est pas prouvée : vérifie-la, puis confirme pour la modifier.")
+    if not isinstance(points, list) or not points or len(points) > n:
+        raise ErreurDamos("Aucun point à modifier.")
+    facteur, decalage, taille = axe.get("facteur") or 0, axe.get("decalage") or 0.0, axe["taille"]
+    if not facteur:
+        raise ErreurDamos("Le Damos donne un facteur nul à cet axe : ses valeurs ne peuvent pas être converties.")
+    if aa + n * taille > len(cible):
+        raise ErreurDamos("Axe hors du fichier.")
+    gros, signe, flottant = projet["gros_boutiste"], bool(axe.get("signe")), bool(axe.get("flottant"))
+    ordre = "big" if gros else "little"
+    mini, maxi = (-(1 << (8 * taille - 1)), (1 << (8 * taille - 1)) - 1) if signe else (0, (1 << (8 * taille)) - 1)
+    modifs = lire_modifs(data_dir, ident, sha)
+    avant = damos._axe_valeurs(axe, n, appliquer(cible, modifs), aa, gros)
+    nouvelles, bornees = dict(modifs), 0
+    for element in points:
+        try:
+            rang, valeur = element
+            rang = int(rang)
+        except (TypeError, ValueError):
+            raise ErreurDamos("Point mal désigné.")
+        if not 0 <= rang < n:
+            raise ErreurDamos("Point hors de l'axe.")
+        adresse = aa + rang * taille
+        origine = cible[adresse:adresse + taille]
+        if valeur is None:
+            octets = origine
+        else:
+            if isinstance(valeur, bool) or not isinstance(valeur, (int, float)) or not math.isfinite(valeur):
+                raise ErreurDamos("Valeur illisible : tape un nombre.")
+            brut = (valeur - decalage) / facteur
+            if flottant:
+                try:
+                    octets = struct.pack((">" if gros else "<") + "f", brut)
+                except (OverflowError, struct.error):
+                    raise ErreurDamos("Valeur trop grande pour ce point.")
+            else:
+                brut = math.floor(brut + 0.5)
+                if brut < mini or brut > maxi:
+                    brut, bornees = max(mini, min(maxi, brut)), bornees + 1
+                octets = brut.to_bytes(taille, ordre, signed=signe)
+        if octets == origine:
+            nouvelles.pop(adresse, None)
+        else:
+            nouvelles[adresse] = octets
+    apres = damos._axe_valeurs(axe, n, appliquer(cible, nouvelles), aa, gros)
+    if _croissant(avant) and not _croissant(apres):
+        raise ErreurDamos("L'axe ne serait plus croissant : chaque point doit rester entre ses deux voisins.")
+    if nouvelles != modifs and not partage:
+        autres = [x["nom"] for k, (x, rx) in enumerate(zip(projet["cartes"], resultats)) if k != i and rx.get("adresse") is not None
+                  and any((rx.get(q) or {}).get("adresse") == aa and "adresse" in x.get(q, {}) for q in ("x", "y"))]
+        if autres:
+            raise AxePartage(list(dict.fromkeys(autres)))
+    if len(nouvelles) > RETOUCHES_MAX:
+        raise ErreurDamos("Trop de cellules retouchées sur ce fichier.")
+    _ecrire_modifs(data_dir, ident, sha, nouvelles)
+    return detail(projet, i, cible, resultats, nouvelles), bornees
 
 
 def annuler_modifs(data_dir, ident, sha, i=None):

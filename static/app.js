@@ -4606,7 +4606,7 @@ if ($("#tarifsCard")) {
 }
 
 /* ===== Damos : projets WinOLS (.ols) et recherche de leurs cartes dans le fichier à modifier ===== */
-const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null, projets: [], projetOuvert: false, projetMessage: "", histo: [], refaire: [], graphe: false };
+const DM = { liste: [], id: "", cible: null, lignes: [], carte: null, vue: "fichier", charge: false, base: 0, taille: 0, winols: false, vocabulaire: [], approches: new Map(), recherche: [], modifs: null, prepare: null, sel: null, confirmees: new Set(), autre: null, appris: null, apprisCartes: null, apprisFiches: 0, apprisTrouvees: null, apprisStop: false, controle: null, recal: null, jeton: 0, livre: null, projets: [], projetOuvert: false, projetMessage: "", histo: [], refaire: [], graphe: false, selAxe: null };
 const DM_C = { i: 0, nom: 1, desc: 2, type: 3, cols: 4, rows: 5, unite: 6, dossiers: 7, adrDamos: 8, adr: 9, statut: 10, confiance: 11, modifiee: 12, axes: 13, octets: 14, retouches: 15, manuel: 16 };
 const DM_STATUTS = { identique: ["ok", "identique"], modifiee: ["warn", "valeurs différentes"], deduite: ["", "position déduite"], introuvable: ["danger", "introuvable"] };
 const DM_MAX_LIGNES = 300;
@@ -4967,7 +4967,7 @@ async function dmOuvrir(i) {
   try {
     DM.detail = await dmJSON(`/damos/${DM.id}/carte/${i}` + (DM.cible ? `?cible=${DM.cible.sha}` + (DM.autre ? `&autre=${DM.autre.sha}` : "") : ""));
     DM.vue = DM.detail.valeurs.z_cible ? (DM.autre && DM.autre.diff.has(i) ? "ecart_autre" : "fichier") : "damos";
-    DM.sel = null;
+    DM.sel = null; DM.selAxe = null;
     if (!DM.recal || DM.recal.i !== i) DM.recal = { i, adresse: DM.detail.adresse, x: null, y: null, essai: null, places: null, ouvert: null, message: "" };
     dmDetail();
   } catch (e) { $("#dm_detail").innerHTML = `<div class="muted small">${esc(e.message)}</div>`; }
@@ -5286,6 +5286,57 @@ async function dmEcrire(cellules, message, sens) {
   } catch (e) { if ($("#dm_ed_out")) $("#dm_ed_out").textContent = e.message; return false; }
 }
 
+/* ----- Retoucher les points d'un axe rangé dans le fichier ----- */
+const dmAxeEditable = k => { const a = DM.detail && DM.detail.axes[k]; return !!(a && !a.fixe && a.adresse != null && DM.detail.valeurs[k + "_cible"]); };
+
+function dmChoisirAxe(axe, rang) {
+  DM.sel = null; DM.selAxe = { axe, rang };
+  dmSelection(false);
+  document.querySelectorAll("#dm_detail th[data-axe]").forEach(th => th.classList.toggle("dm-sel", th.dataset.axe === axe && +th.dataset.rang === rang));
+  const v = DM.detail.valeurs[axe + "_cible"][rang], champ = $("#dm_ed_val");
+  $("#dm_ed_sel").textContent = `point ${rang + 1} de l'axe ${axe.toUpperCase()} sélectionné`;
+  champ.value = v != null ? String(+v.toFixed(6)) : ""; champ.focus(); champ.select();
+}
+
+/* Écrit des points [[rang, valeur ou null]] dans un axe de la carte ouverte ; même historique que les cellules. */
+async function dmEcrireAxe(axe, points, message, sens, partage) {
+  const c = DM.detail, out = $("#dm_ed_out");
+  let confirme = DM.confirmees.has(c.i);
+  if (c.statut === "deduite" && !confirme) {
+    if (!confirm("La position de cette carte dans ton fichier n'est pas prouvée (« position déduite »).\n\nModifier quand même ?")) return false;
+    confirme = true; DM.confirmees.add(c.i);
+  }
+  const actuel = c.valeurs[axe + "_cible"], o = c.valeurs[axe + "_origine"];
+  const avant = points.map(([rang]) => [rang, o && actuel[rang] !== o[rang] ? actuel[rang] : null]);
+  out.textContent = "…";
+  try {
+    const r = await fetch(`/damos/${DM.id}/carte/${c.i}/axe?cible=${DM.cible.sha}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ axe, points, confirme, partage: !!partage }) });
+    const d = await r.json();
+    if (r.status === 409 && d.partage) {
+      out.textContent = "";
+      if (!confirm(`${d.a_confirmer}\n\nLe modifier déplace les points de fonctionnement de toutes ces cartes. Continuer ?`)) return false;
+      return dmEcrireAxe(axe, points, message, sens, true);
+    }
+    if (!r.ok || d.error) throw new Error(d.error || "Retouche impossible.");
+    if (!sens) { DM.histo.push({ i: c.i, axe, avant, apres: points }); if (DM.histo.length > DM_HISTO_MAX) DM.histo.shift(); DM.refaire = []; }
+    const garde = DM.selAxe;
+    dmApresRetouche(d);
+    if (garde && $("#dm_ed_val")) dmChoisirAxe(garde.axe, garde.rang);
+    if ($("#dm_ed_out")) $("#dm_ed_out").textContent = [message || `Axe ${axe.toUpperCase()} retouché.`, d.bornees ? "Valeur ramenée à la limite du point." : ""].filter(Boolean).join(" ");
+    return true;
+  } catch (e) { if ($("#dm_ed_out")) $("#dm_ed_out").textContent = e.message; return false; }
+}
+
+/* L'opération de la barre appliquée au point d'axe sélectionné. */
+async function dmRetoucherAxe(op) {
+  const { axe, rang } = DM.selAxe, v = DM.detail.valeurs[axe + "_cible"][rang], out = $("#dm_ed_out");
+  if (op === "retablir") return dmEcrireAxe(axe, [[rang, null]], "Point d'axe rendu à sa valeur d'origine.");
+  const x = parseFloat($("#dm_ed_val").value.replace(/\s/g, "").replace(",", "."));
+  if (!Number.isFinite(x)) { out.textContent = "Tape un nombre."; return false; }
+  return dmEcrireAxe(axe, [[rang, op === "fixer" ? x : op === "ajouter" ? v + x : v * (1 + x / 100)]]);
+}
+
 /* Annuler (sens "annuler") ou refaire la dernière retouche de l'éditeur, quelle que soit la carte. */
 async function dmRevenir(sens) {
   const pile = sens === "annuler" ? DM.histo : DM.refaire, autre = sens === "annuler" ? DM.refaire : DM.histo;
@@ -5294,7 +5345,10 @@ async function dmRevenir(sens) {
   if (DM.detail == null || DM.detail.i !== pas.i) { await dmOuvrir(pas.i); if (!DM.detail || DM.detail.i !== pas.i) return; }
   pile.pop();
   const n = pas.apres.length;
-  if (await dmEcrire(sens === "annuler" ? pas.avant : pas.apres, `${sens === "annuler" ? "Annulé" : "Refait"} : ${n} cellule${n > 1 ? "s" : ""}.`, sens)) autre.push(pas);
+  const quoi = sens === "annuler" ? pas.avant : pas.apres;
+  if (pas.axe) DM.selAxe = null;
+  if (await (pas.axe ? dmEcrireAxe(pas.axe, quoi, `${sens === "annuler" ? "Annulé" : "Refait"} : axe ${pas.axe.toUpperCase()}.`, sens)
+                     : dmEcrire(quoi, `${sens === "annuler" ? "Annulé" : "Refait"} : ${n} cellule${n > 1 ? "s" : ""}.`, sens))) autre.push(pas);
   else pile.push(pas);
   dmHistoBoutons();
 }
@@ -5647,14 +5701,20 @@ function dmDetail() {
       title="${bulle}">${texte}</td>`;
   };
   const ax = c.axes.x, ay = c.axes.y;
+  // un point d'axe se retouche s'il est rangé dans le fichier et qu'on regarde le fichier
+  const axeEd = (k, rang) => {
+    if (!editable || !fichier || !dmAxeEditable(k)) return "";
+    const o = v[k + "_origine"], actuel = v[k + "_cible"];
+    return ` data-axe="${k}" data-rang="${rang}" class="dm-axe-ed${o && o[rang] !== actuel[rang] ? " dm-ret" : ""}" title="${o && o[rang] !== actuel[rang] ? "Point retouché — avant : " + dmNombre(o[rang], c.axes[k].decimales) + ". " : ""}Clique pour retoucher ce point de l'axe ${k.toUpperCase()}"`;
+  };
   let table = "";
   if (c.type === "valeur") {
     table = `<table class="dm-valeurs${editable ? " dm-editable" : ""}"><tbody><tr>${cellule(0, 0)}</tr></tbody></table>`;
   } else {
     const tete = `<tr><th class="dm-coin">${ay ? esc(ay.unite || "Y") + " \\ " : ""}${esc((ax && ax.unite) || "X")}</th>`
-      + Array.from({ length: c.cols }, (_, k) => `<th>${x ? dmNombre(x[k], ax ? ax.decimales : 0) : k + 1}</th>`).join("") + "</tr>";
+      + Array.from({ length: c.cols }, (_, k) => `<th${axeEd("x", k)}>${x ? dmNombre(x[k], ax ? ax.decimales : 0) : k + 1}</th>`).join("") + "</tr>";
     table = `<table class="dm-valeurs${editable ? " dm-editable" : ""}"><thead>${tete}</thead><tbody>` + z.map((ligne, r) =>
-      `<tr><th>${c.type === "carte" ? (y ? dmNombre(y[r], ay ? ay.decimales : 0) : r + 1) : esc(c.unite || "valeur")}</th>${ligne.map((_, k) => cellule(r, k)).join("")}</tr>`).join("") + "</tbody></table>";
+      `<tr><th${c.type === "carte" ? axeEd("y", r) : ""}>${c.type === "carte" ? (y ? dmNombre(y[r], ay ? ay.decimales : 0) : r + 1) : esc(c.unite || "valeur")}</th>${ligne.map((_, k) => cellule(r, k)).join("")}</tr>`).join("") + "</tbody></table>";
   }
   const axe = (nom, a) => a ? `<div>Axe ${nom}${a.nom ? " (" + esc(a.nom) + ")" : ""} : ${a.fixe ? "valeurs fixes du projet" : `Damos ${dmPrincipale(a.adresse_damos)}${dmWinols(a.adresse_damos)}`
     + (DM.cible ? ` → fichier <b>${dmPrincipale(a.adresse, true)}</b>${dmWinols(a.adresse, true)}` + (a.statut && a.statut !== "identique" ? ` <span class="badge ${DM_STATUTS[a.statut][0]}">${DM_STATUTS[a.statut][1]}</span>` : "") : "")}${a.unite ? " · " + esc(a.unite) : ""}${a.facteur !== 1 ? " · facteur " + a.facteur : ""}</div>` : "";
@@ -5696,7 +5756,7 @@ function dmDetail() {
         <button type="button" class="ghost sm" id="dm_ed_refaire" title="Refaire (Ctrl+Y)" ${DM.refaire.length ? "" : "disabled"}>↷ Refaire</button>
         <span id="dm_ed_sel" class="muted small"></span> <span id="dm_ed_out" class="muted small"></span>
       </div>
-      <div class="muted small dm-aide">Clique une cellule (glisse ou Maj+clic pour une zone), tape la valeur puis Entrée. Flèches haut/bas et Tab pour passer à la cellule voisine. Ctrl+V colle un bloc copié d'un tableur à partir de la cellule choisie ; Ctrl+Z annule, Ctrl+Y refait.${limites}
+      <div class="muted small dm-aide">Clique une cellule (glisse ou Maj+clic pour une zone), tape la valeur puis Entrée. Flèches haut/bas et Tab pour passer à la cellule voisine. Ctrl+V colle un bloc copié d'un tableur à partir de la cellule choisie ; Ctrl+Z annule, Ctrl+Y refait.${dmAxeEditable("x") || dmAxeEditable("y") ? " Un point d'axe se retouche de la même façon : clique-le dans l'en-tête." : ""}${limites}
         Les cellules retouchées sont sur fond orange ; celles qui diffèrent du Damos sont encadrées.</div>` : DM.cible && c.adresse == null ? '<div class="muted small dm-aide">Carte non retrouvée dans ton fichier : elle ne peut pas être modifiée ici.</div>' : ""}
     <div class="dm-valeurs-wrap">${table}</div>
     ${DM.graphe && !ecart ? dmGraphe(c, z, fichier && DM.vue === "fichier" && v.z_origine ? zO : null, x, y) : ""}
@@ -5899,9 +5959,12 @@ if ($("#dm_sel")) {
   // --- éditeur : sélection à la souris, opérations, clavier
   let dmGlisse = false;
   $("#dm_detail").addEventListener("mousedown", e => {
+    const th = e.target.closest("th[data-axe]");
+    if (th && dmEditable()) { e.preventDefault(); dmChoisirAxe(th.dataset.axe, +th.dataset.rang); return; }
     const td = e.target.closest("td[data-r]");
     if (!td || !dmEditable()) return;
     e.preventDefault();
+    DM.selAxe = null; document.querySelectorAll("#dm_detail th.dm-sel").forEach(x => x.classList.remove("dm-sel"));
     dmChoisirCellule(+td.dataset.r, +td.dataset.k, e.shiftKey);
     dmGlisse = true; dmSelection(false);
   });
@@ -5920,7 +5983,7 @@ if ($("#dm_sel")) {
     if (e.target.id !== "dm_ed_val") return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); dmRevenir("annuler"); return; }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); dmRevenir("refaire"); return; }
-    if (e.key === "Enter") { e.preventDefault(); dmRetoucher("fixer"); }
+    if (e.key === "Enter") { e.preventDefault(); DM.selAxe ? dmRetoucherAxe("fixer") : dmRetoucher("fixer"); }
     else if (e.key === "ArrowDown") { e.preventDefault(); dmDeplacer(1, 0); }
     else if (e.key === "ArrowUp") { e.preventDefault(); dmDeplacer(-1, 0); }
     else if (e.key === "Tab") { e.preventDefault(); dmDeplacer(0, e.shiftKey ? -1 : 1); }
@@ -5966,7 +6029,7 @@ if ($("#dm_sel")) {
     else if (t.id === "dm_rc_retirer") dmRecalFixer(true);
   });
   $("#dm_detail").addEventListener("click", async e => {
-    if (e.target.dataset.op) { dmRetoucher(e.target.dataset.op); return; }
+    if (e.target.dataset.op) { DM.selAxe ? dmRetoucherAxe(e.target.dataset.op) : dmRetoucher(e.target.dataset.op); return; }
     if (e.target.id === "dm_ed_carte") {
       const z = DM.detail.valeurs.z_cible, zo = DM.detail.valeurs.z_origine || z, cellules = [];
       z.forEach((ligne, r) => ligne.forEach((v, k) => { if (v !== zo[r][k]) cellules.push([r, k, null]); }));

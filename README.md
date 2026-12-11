@@ -496,6 +496,19 @@ recherche suivante. *Oublier* retire ce qu'une fiche a appris, sans toucher à l
 - **Graphique** : les valeurs en courbes sous le tableau, une par ligne de la carte ; en pointillé, la ligne avant
   retouche.
 
+### Retoucher un axe
+
+Quand un axe est rangé dans le fichier (et retrouvé), ses points se retouchent comme des cellules : clique un point
+dans l'en-tête du tableau, tape sa valeur, Entrée. *Ajouter*, *± %*, *Rétablir la sélection*, `Ctrl+Z` et `Ctrl+Y`
+valent aussi pour lui ; un point retouché passe sur fond orange et compte parmi les retouches de la carte.
+
+- L'axe doit **rester croissant** : un point ne peut pas dépasser ses voisins, la retouche est refusée sinon.
+- Un axe **partagé avec d'autres cartes** demande une confirmation qui les nomme : le changer déplace les points de
+  fonctionnement de toutes ces cartes.
+- Un axe fixe (écrit dans le Damos, pas dans le fichier) ou non retrouvé ne se retouche pas.
+- Le contrôle avant envoi signale les axes modifiés. *Rétablir la carte* ne touche pas aux axes : rends-les point par
+  point, ou annule.
+
 ### Projets de travail
 
 Un fichier déposé dans l'onglet Damos, et ses retouches, sont effacés au bout de 48 h. Pour garder un travail :

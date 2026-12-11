@@ -3,6 +3,15 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.84.0
+**Onglet Damos : retoucher les points d'un axe**
+- Un point d'axe rangé dans le fichier se clique dans l'en-tête du tableau et se retouche comme une cellule (fixer,
+  ajouter, pour cent, rétablir, annuler, refaire).
+- Garde-fous : l'axe doit rester croissant ; un axe partagé avec d'autres cartes demande une confirmation qui les
+  nomme ; une carte à la position déduite demande la confirmation habituelle.
+- Les points retouchés comptent parmi les retouches de la carte, partent dans le fichier préparé et sont relevés par
+  le contrôle avant envoi.
+
 ## v1.83.0
 **Onglet Damos : confort de l'éditeur**
 - **Annuler / Refaire** (Ctrl+Z, Ctrl+Y, boutons) sur les cent dernières retouches, d'une carte à l'autre.

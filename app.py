@@ -53,7 +53,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.83.0"
+APP_VERSION = "1.84.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3670,6 +3670,23 @@ def damos_modifier(ident, i):
     try:
         carte, bornees = damos_bib.modifier(DATA_DIR, ident, sha, i, b.get("cellules"), bool(b.get("confirme")))
         return jsonify({"ok": True, "carte": carte, "bornees": bornees, "modifs": _damos_modifs(ident, sha)})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/damos/<ident>/carte/<int:i>/axe", methods=["POST"])
+def damos_modifier_axe(ident, i):
+    """Éditeur : retouche des points d'un axe rangé dans le fichier. Un axe partagé avec d'autres cartes demande une
+    confirmation (réponse 409, « partage » : leurs noms)."""
+    if not _damos_autorise():
+        return _damos_refus()
+    b = request.get_json(silent=True) or {}
+    sha = request.args.get("cible") or ""
+    try:
+        carte, bornees = damos_bib.modifier_axe(DATA_DIR, ident, sha, i, b.get("axe"), b.get("points"), bool(b.get("confirme")), bool(b.get("partage")))
+        return jsonify({"ok": True, "carte": carte, "bornees": bornees, "modifs": _damos_modifs(ident, sha)})
+    except damos_bib.AxePartage as e:
+        return jsonify({"a_confirmer": str(e), "partage": e.cartes}), 409
     except damos_bib.ErreurDamos as e:
         return jsonify({"error": str(e)}), 400
 
