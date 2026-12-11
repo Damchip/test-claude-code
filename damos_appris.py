@@ -115,12 +115,38 @@ def candidates(db_path, data_dir, ident):
     return {"fiches": fiches, "ecartees": ecartees, "types": list(catalogue.TYPES_AUTO)}
 
 
+def ressemblance(data_dir, ident, chemin):
+    """Part (%) des repères de ce Damos retrouvés dans un fichier ORI de la base (retenue : le fichier n'est lu qu'une fois)."""
+    appris = lire(data_dir, ident)
+    cle = f"{chemin}|{_signature(chemin)}"
+    if cle not in appris["scores"]:
+        blocs = damos_bib.empreinte(data_dir, ident)
+        contenu = _octets(chemin)
+        if memoire.est_texte_memoire(contenu):
+            contenu = memoire.image(contenu)[1]
+        appris["scores"][cle] = round(100 * sum(1 for b in blocs if b in contenu) / len(blocs)) if blocs else 0
+        _ecrire(data_dir, ident, appris)
+    return appris["scores"][cle]
+
+
 def apprendre(db_path, data_dir, ident, sol_id):
     """Passe l'ORI et le MOD d'une fiche dans le Damos et retient les cartes que le MOD change.
 
     Renvoie ce qui est retenu : {id, label, type, version, cartes: [{i, nom, cellules, total, ecart_min, ecart_max,
     pct_min, pct_med, pct_max}], comparees, non_comparees, deduites, hors_cartes, octets_differents}. Les cartes dont
     la position dans l'ORI n'est que déduite ne sont pas retenues. Lève ErreurDamos (message lisible)."""
+    s, fiche = lire_fiche(db_path, data_dir, ident, sol_id)
+    appris = lire(data_dir, ident)
+    appris["fiches"].pop(str(s["id"]), None)
+    if len(appris["fiches"]) >= FICHES_MAX:
+        raise damos_bib.ErreurDamos("Trop de fiches apprises pour ce Damos.")
+    appris["fiches"][str(s["id"])] = fiche
+    _ecrire(data_dir, ident, appris)
+    return fiche
+
+
+def lire_fiche(db_path, data_dir, ident, sol_id):
+    """Ce que l'ORI et le MOD d'une fiche disent des cartes de ce Damos, sans rien retenir. Renvoie (fiche de la base, lu)."""
     s = db.get_solution(db_path, sol_id)
     if not s:
         raise damos_bib.ErreurDamos("Fiche introuvable dans la base.")
@@ -161,13 +187,7 @@ def apprendre(db_path, data_dir, ident, sol_id):
              "signature": [_signature(ori), _signature(mod)], "cartes": cartes, "comparees": bilan["comparees"],
              "non_comparees": bilan["non_comparees"], "deduites": deduites, "hors_cartes": bilan.get("hors_cartes") or 0,
              "octets_differents": bilan.get("octets_differents") or 0, "le": int(time.time())}
-    appris = lire(data_dir, ident)
-    appris["fiches"].pop(str(s["id"]), None)
-    if len(appris["fiches"]) >= FICHES_MAX:
-        raise damos_bib.ErreurDamos("Trop de fiches apprises pour ce Damos.")
-    appris["fiches"][str(s["id"])] = fiche
-    _ecrire(data_dir, ident, appris)
-    return fiche
+    return s, fiche
 
 
 def fichiers_fiche(db_path, data_dir, ident, sol_id):

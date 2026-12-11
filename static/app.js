@@ -242,7 +242,7 @@ function showView(v) {
     const el = document.getElementById("view-" + name);
     if (el) el.classList.toggle("hidden", name !== v);
   });
-  if (v === "solutions") loadSolutions();
+  if (v === "solutions") { loadSolutions(); stCharger(); }
   if (v === "viz") initViz();
   if (v === "damos" && !DM_SANS_CHARGER) loadDamos();
   if (v === "patch") initPatch();
@@ -254,6 +254,90 @@ function showView(v) {
   if (v === "fs") { loadFs(); loadFsReglages(); loadFsBackups(false); loadFsSynthese(); loadFsSante(); loadFsStats(); loadModeles(); loadEquipe(); loadJournal(); loadMaj(); loadPasserelle(); }
 }
 document.querySelectorAll(".tab").forEach(t => { t.onclick = () => showView(t.dataset.view); });
+
+/* ----- Tables touchées par les fiches : nommées par les Damos de la bibliothèque (PC de l'atelier, sans IA) ----- */
+const ST = { etat: null, enCours: false, stop: false, filtre: "" };
+const stS = n => n > 1 ? "s" : "";
+
+async function stCharger() {
+  if (!$("#st_bloc") || ST.enCours) return;
+  try {
+    const r = await fetch("/solutions/tables"), d = await r.json();
+    if (!r.ok || !d.disponible) { $("#st_bloc").classList.add("hidden"); return; }
+    ST.etat = d; $("#st_bloc").classList.remove("hidden"); stAfficher();
+  } catch (e) { $("#st_bloc").classList.add("hidden"); }
+}
+
+function stAfficher() {
+  const d = ST.etat;
+  if (!d) return;
+  const lues = d.lisibles - d.a_faire.length, sans = d.sans_damos.reduce((n, x) => n + x.fiches, 0);
+  $("#st_resume").textContent = d.lisibles ? `— ${d.reconnues.length} fiche${stS(d.reconnues.length)} reconnue${stS(d.reconnues.length)} sur ${d.lisibles}` + (d.a_faire.length ? `, ${d.a_faire.length} à lire` : "") : "";
+  $("#st_lancer").classList.toggle("hidden", ST.enCours || !d.a_faire.length);
+  $("#st_lancer").textContent = `Reconnaître les tables (${d.a_faire.length} fiche${stS(d.a_faire.length)} à lire)`;
+  $("#st_stop").classList.toggle("hidden", !ST.enCours);
+  $("#st_oublier").classList.toggle("hidden", ST.enCours || !lues);
+  const f = ST.filtre.trim().toLowerCase();
+  const garde = e => !f || String(e.label).toLowerCase().includes(f) || e.cartes.some(c => (c.nom + " " + c.desc).toLowerCase().includes(f));
+  const vues = d.reconnues.filter(garde);
+  const signe = v => v == null ? "" : (v > 0 ? "+" : "") + (+v.toFixed(Math.abs(v) < 10 ? 1 : 0)) + " %";
+  $("#st_corps").innerHTML = `<p class="small">${d.total} fiche${stS(d.total)} dans la base : <b>${d.lisibles}</b> lisible${stS(d.lisibles)}
+      (${d.hors_catalogue} d'une autre prestation et ${d.sans_fichiers} sans leurs fichiers sur ce PC sont laissées de côté) · ${d.damos} Damos dans la bibliothèque.</p>`
+    + (!d.damos ? '<p class="muted small">Ta bibliothèque de Damos est vide : importe un Damos dans l\'onglet Damos, les fiches de son calculateur seront nommées.</p>' : "")
+    + (d.sans_damos.length ? `<details class="st-sans"${d.reconnues.length ? "" : " open"}><summary><b>${sans}</b> fiche${stS(sans)} sans Damos — les calculateurs à couvrir en premier</summary>
+        <table class="dm-table"><thead><tr><th>Plateforme de la fiche</th><th>Fiches</th></tr></thead><tbody>`
+        + d.sans_damos.map(x => `<tr><td>${esc(x.plateforme)}</td><td>${x.fiches}</td></tr>`).join("") + `</tbody></table>
+        <p class="muted small">Aucun Damos de ta bibliothèque ne ressemble à l'ORI de ces fiches. Importer le Damos (ou l'A2L) d'un de ces calculateurs suffit : relance ensuite la reconnaissance.</p></details>` : "")
+    + (d.non_lues.length ? `<details class="st-sans"><summary>${d.non_lues.length} fiche${stS(d.non_lues.length)} avec un Damos, mais sans carte nommée</summary><ul class="small">`
+        + d.non_lues.map(x => `<li>${esc(x.label)} <span class="muted">(${esc(x.type)})</span> — ${esc(x.raison)}</li>`).join("") + "</ul></details>" : "")
+    + (d.tables.length ? `<details class="st-sans"><summary>Les tables les plus touchées, par prestation</summary>` + d.tables.map(t => `<p class="small"><b>${esc(t.type)}</b> — ${t.fiches} fiche${stS(t.fiches)}</p>
+        <table class="dm-table"><thead><tr><th>Carte</th><th>Description</th><th>Fiches</th></tr></thead><tbody>`
+        + t.cartes.slice(0, 40).map(c => `<tr><td class="dm-nom">${esc(c.nom)}</td><td>${esc(c.desc)}</td><td>${c.fiches} / ${t.fiches}</td></tr>`).join("") + "</tbody></table>").join("") + "</details>" : "")
+    + (d.reconnues.length ? `<div class="patch-row"><input type="search" id="st_filtre" placeholder="Filtrer : véhicule, nom ou description de carte" value="${esc(ST.filtre)}" autocomplete="off">
+        <span class="muted small">${vues.length} fiche${stS(vues.length)}</span></div>
+        <table class="dm-table st-fiches"><thead><tr><th>Fiche</th><th>Prestation</th><th>Damos</th><th>Confiance</th><th>Cartes touchées</th><th>Hors cartes</th></tr></thead><tbody>`
+        + vues.slice(0, 200).map(e => `<tr><td>${esc(e.label)}${e.version ? ` <span class="muted small">${esc(e.version)}</span>` : ""}</td><td>${esc(e.type)}</td><td>${esc(e.damos_titre)}</td>
+          <td>${e.niveau === "sur" ? `<span class="badge ok" title="L'ORI est du calculateur de ce Damos (${e.score} % de ses repères)">même calculateur</span>`
+            : `<span class="badge" title="Calculateur parent seulement (${e.score} % des repères du Damos) : les cartes sont retrouvées par leur contenu ou leurs axes. À vérifier.">par ressemblance · ${e.score} %</span>`}</td>
+          <td><details><summary>${e.cartes.length} carte${stS(e.cartes.length)}</summary>` + e.cartes.map(c => `<div class="small"><span class="dm-nom">${esc(c.nom)}</span> <span class="muted">${esc(c.desc)}</span>
+            — ${c.cellules} / ${c.total} cellule${stS(c.total)}${c.pct_med != null ? `, ${signe(c.pct_med)} (médiane)` : ""}</div>`).join("") + `</details></td>
+          <td class="muted small" title="Octets que le MOD change en dehors des cartes retrouvées : checksums, zones que le Damos ne décrit pas, cartes non retrouvées">${e.hors_cartes} / ${e.octets_differents} octet${stS(e.octets_differents)}</td></tr>`).join("")
+        + "</tbody></table>" : "");
+}
+
+async function stLancer() {
+  if (ST.enCours || !ST.etat) return;
+  const file = ST.etat.a_faire.slice(), total = file.length;
+  ST.enCours = true; ST.stop = false; stAfficher();
+  let reconnues = 0, erreurs = 0;
+  while (file.length && !ST.stop) {
+    const id = file.shift();
+    $("#st_out").textContent = `Lecture… ${total - file.length} / ${total} fiches (${reconnues} reconnue${stS(reconnues)})`;
+    try {
+      const r = await postJSON(`/solutions/tables/${id}`, {});
+      if (r.niveau && r.cartes) reconnues++;
+    } catch (e) { erreurs++; }
+  }
+  ST.enCours = false;
+  $("#st_out").textContent = `${total - file.length} fiche${stS(total - file.length)} lue${stS(total - file.length)}, ${reconnues} reconnue${stS(reconnues)}` + (erreurs ? `, ${erreurs} illisible${stS(erreurs)}` : "") + (ST.stop && file.length ? " — arrêté à ta demande." : ".");
+  await stCharger();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  if (!$("#st_bloc")) return;
+  $("#st_lancer").onclick = stLancer;
+  $("#st_stop").onclick = () => { ST.stop = true; };
+  $("#st_oublier").onclick = async () => {
+    if (!confirm("Oublier toutes les tables reconnues ? Les fiches ne sont pas touchées ; il faudra relancer la reconnaissance.")) return;
+    try { await postJSON("/solutions/tables/oublier", {}); $("#st_out").textContent = ""; await stCharger(); } catch (e) { $("#st_out").textContent = e.message; }
+  };
+  $("#st_corps").addEventListener("input", e => {
+    if (e.target.id !== "st_filtre") return;
+    ST.filtre = e.target.value; const pos = e.target.selectionStart;
+    stAfficher();
+    const c = $("#st_filtre"); if (c) { c.focus(); c.setSelectionRange(pos, pos); }
+  });
+});
 
 /* Lancer l'auto-patch depuis un résultat de recherche */
 async function autoPatchFromMatch(id) {

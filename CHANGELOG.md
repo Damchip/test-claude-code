@@ -3,6 +3,14 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.90.0
+**Onglet Solutions : les tables que chaque fiche touche, nommées sans IA (PC de l'atelier)**
+- **Reconnaître les tables** : pour chaque fiche Stage 1, E85 / Flexfuel, Vmax off ou DTC off, le Damos le plus
+  ressemblant de la bibliothèque nomme les cartes que le MOD change. Confiance affichée : « même calculateur » ou
+  « par ressemblance ».
+- Les fiches sans Damos sont comptées par plateforme : la liste des Damos à trouver en premier.
+- Bilan des tables les plus touchées par prestation, filtre par véhicule ou par carte.
+
 ## v1.89.0
 **Réglages : choix du modèle d'IA**
 - Liste **Modèle d'IA** (Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.2, Sonnet 4.6, ou un identifiant saisi à la

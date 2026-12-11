@@ -101,6 +101,19 @@
     <p class="muted small sol-distant">Liste envoyée par le <b>PC atelier</b> <span id="solSynchro"></span> — les fichiers restent sur le PC :
       « ⬇ Solution » les lui demande (Carto Matcher doit être ouvert sur le PC). Modifie les fiches sur le PC : cette liste est remplacée à chaque envoi.</p>
     {% endif %}
+    <details id="st_bloc" class="dm-report st-bloc hidden">
+      <summary>Tables touchées par les fiches <span id="st_resume" class="muted small"></span></summary>
+      <p class="muted small">Pour chaque fiche Stage 1, E85 / Flexfuel, Vmax off ou DTC off, l'outil cherche dans ta bibliothèque de Damos celui qui ressemble le plus à son ORI,
+        y passe l'ORI et le MOD, et retient les cartes que le MOD change — par leur nom. Sans IA : rien n'est deviné, et une fiche dont le calculateur n'a pas de Damos
+        reste sans nom. Tout se fait sur ce PC ; rien ne part en ligne.</p>
+      <div class="patch-row">
+        <button id="st_lancer" type="button" class="hidden">Reconnaître les tables</button>
+        <button id="st_stop" type="button" class="ghost sm hidden">Arrêter</button>
+        <button id="st_oublier" type="button" class="ghost sm hidden" title="Efface ce qui a été reconnu : les fiches elles-mêmes ne sont pas touchées">Tout oublier</button>
+        <span id="st_out" class="muted small"></span>
+      </div>
+      <div id="st_corps"></div>
+    </details>
     <div id="solFacets" class="sol-facets"></div>
     <div id="solBulk" class="sol-bulk hidden">
       <span id="solBulkCount" class="muted"></span>

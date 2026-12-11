@@ -547,6 +547,25 @@ rouvre. *Supprimer* efface le fichier, les retouches et les notes pour de bon. Q
 effacé (droit à l'effacement), les projets bâtis sur ses fichiers le sont aussi. Enregistrement et suppression sont
 notés au journal.
 
+### Tables touchées par les fiches (onglet Solutions, PC de l'atelier)
+
+Le bloc **Tables touchées par les fiches** nomme, sans IA, les cartes que chaque fiche de la base modifie :
+
+- **Reconnaître les tables** lit une à une les fiches Stage 1, E85 / Flexfuel, Vmax off et DTC off (les autres
+  prestations ne sont pas lues). Pour chacune, l'outil prend dans la bibliothèque le Damos dont l'ORI porte le plus
+  de repères, y passe l'ORI et le MOD, et retient les cartes que le MOD change ;
+- **même calculateur** : au moins la moitié des repères du Damos sont dans l'ORI — les noms sont fiables ;
+- **par ressemblance** : entre 10 et 50 % des repères (un calculateur parent). Les cartes du Damos servent de
+  modèles, retrouvées par leur contenu ou leurs axes : à vérifier avant de s'y fier ;
+- **sans Damos** : aucun Damos ne ressemble au fichier. Rien n'est deviné. Le tableau « les calculateurs à couvrir
+  en premier » compte ces fiches par plateforme : importer le Damos (ou l'A2L) d'une de ces plateformes, puis
+  relancer, suffit à les nommer ;
+- le bilan donne, par prestation, les tables les plus touchées, et chaque fiche reconnue liste ses cartes (cellules
+  changées, écart médian en %). Le filtre cherche dans les véhicules, les noms et les descriptions de cartes.
+
+Une fiche est relue quand son ORI ou son MOD change, ou quand un Damos entre dans la bibliothèque ou en sort. Comme
+l'apprentissage, rien de tout cela n'existe sur l'outil en ligne : la base de solutions ne quitte pas le PC.
+
 ### Choix du modèle d'IA
 
 Dans les réglages (⚙), sous la clé, deux listes réservées à l'administrateur :

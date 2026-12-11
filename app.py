@@ -29,6 +29,7 @@ import comptes
 import damos_appris
 import damos_projets
 import damos_favoris
+import damos_fiches
 import damos_traduction
 import damos_travaux
 import damos_bib
@@ -56,7 +57,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.89.0"
+APP_VERSION = "1.90.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3809,6 +3810,35 @@ def damos_recaler(ident, i):
 
 def _appris_refus():
     return jsonify({"error": "La base de solutions ne se lit que sur le PC de l'atelier : rien n'en est appris en ligne."}), 403
+
+
+# --- les tables que chaque fiche touche, nommées par les Damos de la bibliothèque (PC de l'atelier, sans IA) ---
+
+@app.route("/solutions/tables")
+def solutions_tables():
+    if PROD:
+        return jsonify({"disponible": False})
+    return jsonify({"disponible": True} | damos_fiches.etat(DB_PATH, DATA_DIR))
+
+
+@app.route("/solutions/tables/<int:sol_id>", methods=["POST"])
+def solutions_tables_fiche(sol_id):
+    """Reconnaît les tables d'une fiche : le Damos le plus ressemblant, puis son ORI et son MOD passés dedans."""
+    if PROD:
+        return _appris_refus()
+    try:
+        e = damos_fiches.reconnaitre(DB_PATH, DATA_DIR, sol_id)
+        return jsonify({"ok": True, "id": e["id"], "niveau": e["niveau"], "cartes": len(e["cartes"]), "score": e["score"], "raison": e["raison"]})
+    except damos_bib.ErreurDamos as e:
+        return jsonify({"error": str(e)}), 400
+
+
+@app.route("/solutions/tables/oublier", methods=["POST"])
+def solutions_tables_oublier():
+    if PROD:
+        return _appris_refus()
+    damos_fiches.oublier(DATA_DIR)
+    return jsonify({"ok": True})
 
 
 @app.route("/damos/<ident>/appris")
