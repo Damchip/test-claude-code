@@ -92,7 +92,7 @@ class TablesAComptesTests(unittest.TestCase):
         self.assertIsNone(mapsmod.find_counted(bruit))
         self.assertIsNone(mapsmod.find_counted(b"\xFF" * 200000))
         self.assertIsNone(mapsmod.find_counted(b""))
-        self.assertEqual(mapsmod.find_maps(corps, bits=8)["layout"], "classique")        # les compteurs sont des mots de 16 bits
+        self.assertEqual(mapsmod.find_maps(fabriquer(90, 0)[0], bits=8)["layout"], "classique")   # les compteurs sont des mots de 16 bits
 
     def test_details_du_rangement(self):
         o = "<"
