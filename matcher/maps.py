@@ -28,6 +28,7 @@ MAX_COMPTEES = 6000           # tables « à compteurs » rendues au plus (un MG
 SEUIL_COMPTEES = 60           # cartes 2D à compteurs à partir desquelles le fichier est tenu pour rangé ainsi
 COMPTE_MAX = 40               # points par axe, au plus
 LISSE_SUR = 0.6               # régularité en dessous de laquelle une carte 2D non plate est tenue pour douteuse
+SAUTS_DOUTE = 0.24            # sauts entre voisins, rapportés à l'étendue courante des valeurs : au-delà, douteuse
 
 
 def _read(data, off, bits, be):
@@ -207,6 +208,23 @@ def _pack(kind, bits, be, x_off, y_off, data_off, x, y, grid, score, extra=None)
 # signature assez rare pour qu'on s'y fie : mesuré sur un EDC17CV41 contre son Damos, 98 % des cartes 2D ainsi
 # trouvées sont vraies et 85 % des cartes 2D du Damos sont trouvées.
 
+def _sauts(grid):
+    """Les sauts entre cellules voisines (3e quartile) rapportés à l'étendue courante des valeurs (du 10e au 90e
+    centile) : insensible à une valeur aberrante, qui suffit à faire passer une liste d'identifiants pour régulière."""
+    v = sorted(x for r in grid for x in r)
+    etendue = v[int(0.9 * (len(v) - 1))] - v[int(0.1 * (len(v) - 1))]
+    d = []
+    for i, r in enumerate(grid):
+        for j, x in enumerate(r):
+            if j + 1 < len(r):
+                d.append(abs(x - r[j + 1]))
+            if i + 1 < len(grid):
+                d.append(abs(x - grid[i + 1][j]))
+    d.sort()
+    q3 = d[int(0.75 * (len(d) - 1))]
+    return q3 / etendue if etendue else (0.0 if q3 == 0 else 9.0)
+
+
 def _mots(data, be):
     w = array.array("H")
     w.frombytes(bytes(data[:len(data) & ~1]))
@@ -282,7 +300,7 @@ def find_counted(body, header_len=0, max_maps=MAX_COMPTEES):
             rec = _pack("2d", 16, be, 2 * a2, 2 * a1, 2 * d, _signes(w, a2, n2, s2), _signes(w, a1, n1, s1), grid, 0.95)
             # une vraie carte est plate ou régulière ; des valeurs en dents de scie sous deux « axes » sont le plus souvent
             # une liste triée d'identifiants (mesuré sur EDC17 : 4 vraies cartes seulement sous ce seuil, pour 9 fausses)
-            if rec["zmin"] != rec["zmax"] and _smoothness(grid) < LISSE_SUR:
+            if rec["zmin"] != rec["zmax"] and (_smoothness(grid) < LISSE_SUR or _sauts(grid) >= max(SAUTS_DOUTE, 1.4 / (min(n1, n2) - 1))):   # une petite table en pente a de grands pas
                 rec["doute"] = True
                 rec["score"] = 0.4
         else:

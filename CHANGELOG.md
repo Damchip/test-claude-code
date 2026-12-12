@@ -3,11 +3,16 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.92.2
+- Cartes 2D : le repérage des cartes douteuses ne se laisse plus tromper par une valeur aberrante (une liste
+  d'identifiants avec un 62731 au milieu passait pour régulière).
+  Sur l'EDC17CV41 : 768 cartes sûres dont 759 vraies ; 21 douteuses, dont 12 vraies — « douteuse » veut dire « à vérifier ».
+
 ## v1.92.1
 - Cartes 2D : la liste des tables à compteurs passe de 3 000 à 6 000 (un Bosch MG1CP777 en porte plus de 5 000) ;
   quand elle est encore coupée, l'outil le dit.
 - Une carte 2D aux valeurs en dents de scie (le plus souvent une liste triée d'identifiants) est marquée
-  « douteuse » et rangée en fin de liste. Sur l'EDC17CV41 : 776 cartes sûres dont 767 vraies, 13 douteuses.
+  « douteuse » et rangée en fin de liste.
 
 ## v1.92.0
 **Cartes 2D : vraie détection sur les Bosch, courbe lisible**

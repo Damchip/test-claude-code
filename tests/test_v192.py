@@ -80,6 +80,11 @@ class TablesAComptesTests(unittest.TestCase):
         r = random.Random(11)
         liste = struct.pack("<HH6H6H", 6, 6, *range(100, 106), *range(900, 906)) + struct.pack("<36H", *[r.choice((3, 60000, 12, 41000)) for _ in range(36)])
         plate = struct.pack("<HH4H4H16H", 4, 4, 1, 2, 3, 4, 10, 20, 30, 40, *([777] * 16))
+        # une liste d'identifiants avec une valeur aberrante : l'étendue gonflée ne la fait pas passer pour régulière
+        ids = [[r.choice((2231, 2631, 3532, 4032, 2131, 3232)) for _ in range(8)] for _ in range(8)]
+        ids[0][7] = 62731
+        self.assertTrue(mapsmod._smoothness(ids) >= mapsmod.LISSE_SUR and mapsmod._sauts(ids) >= mapsmod.SAUTS_DOUTE)
+        self.assertEqual((mapsmod._sauts([[5, 5], [5, 5]]), mapsmod._sauts([[10 * i + j for j in range(8)] for i in range(8)]) < 0.2), (0.0, True))
         debut = len(corps) + 64
         out = mapsmod.find_maps(corps + b"\xFF" * 64 + liste + b"\xFF" * 64 + plate + b"\xFF" * 64)
         par = {m["offset"]: m for m in out["maps"]}

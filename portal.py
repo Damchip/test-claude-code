@@ -37,7 +37,7 @@ import relances
 import sante
 import taches
 
-APP_VERSION = "1.92.1"
+APP_VERSION = "1.92.2"
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo max par dépôt
