@@ -3,6 +3,11 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.91.0
+**Outil en ligne : Cartes 2D ouvre les fiches de la base**
+- « Solution de la base » dans Cartes 2D répondait « Fichiers de la fiche introuvables » en ligne. La page demande
+  maintenant l'ORI et le MOD au PC de l'atelier par la passerelle, et dit pourquoi quand le PC ne peut pas répondre.
+
 ## v1.90.0
 **Onglet Solutions : les tables que chaque fiche touche, nommées sans IA (PC de l'atelier)**
 - **Reconnaître les tables** : pour chaque fiche Stage 1, E85 / Flexfuel, Vmax off ou DTC off, le Damos le plus

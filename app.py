@@ -57,7 +57,7 @@ app = Flask(__name__)
 import fileservice as _fs_vues  # noqa: E402
 app.jinja_env.filters.update(euros=_fs_vues._fmt_euros, date_fr=_fs_vues._fmt_date, credits=_fs_vues._fmt_credits,
                              taille=_fs_vues._fmt_taille)
-APP_VERSION = "1.90.0"
+APP_VERSION = "1.91.0"
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 Mo — même plafond que le portail
 DB_PATH = os.environ.get("CARTO_DB", db.DEFAULT_DB)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "config.json")
@@ -3089,7 +3089,8 @@ def viz_bytes():
     which = request.args.get("which", "solution")
     path = sol.get("original_file" if which == "original" else "solution_file") or ""
     if not path or not os.path.isfile(path):
-        return jsonify({"error": f"Fichier {which} introuvable"}), 404
+        # outil en ligne relié au PC : le fichier est sur le PC, la page le lui demande par la passerelle
+        return jsonify({"error": f"Fichier {which} introuvable", "sur_pc": bool(path) and _fichiers_distants()}), 404
     if os.path.getsize(path) > 32 * 1024 * 1024:
         return jsonify({"error": "Fichier trop volumineux (>32 Mo)"}), 413
     with open(path, "rb") as f:

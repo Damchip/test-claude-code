@@ -1097,8 +1097,43 @@ function fileBytes(file) {
 }
 async function fetchBytes(id, which) {
   const r = await fetch(`/viz/bytes?id=${id}&which=${which}`);
-  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || "lecture impossible"); }
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    if (e.sur_pc) return octetsDuPC(id, which === "original" ? "original" : "solution");   // outil en ligne : le fichier est sur le PC de l'atelier
+    throw new Error(e.error || "lecture impossible");
+  }
   return new Uint8Array(await r.arrayBuffer());
+}
+
+/* Outil en ligne : l'ORI ou le MOD d'une fiche vient du PC de l'atelier par la passerelle (le serveur ne le garde que le temps du transfert).
+   Une fois reçu, il est gardé en mémoire dans cette page : la même fiche ne le redemande pas. */
+const OCTETS_PC = new Map();
+let ERREUR_PC = "";
+async function octetsDuPC(id, quoi) {
+  const cle = id + "|" + quoi;
+  if (OCTETS_PC.has(cle)) return OCTETS_PC.get(cle);
+  const dire = t => vizInfo(`<span class="spin"></span> ${esc(t)}`);
+  ERREUR_PC = "";
+  const echec = m => { ERREUR_PC = m; throw new Error(m); };
+  let d;
+  try { d = await postJSON("/fs/passerelle/fichiers", { id: +id, quoi }); } catch (e) { echec(e.message); }
+  const debut = Date.now();
+  while (Date.now() - debut < 120000) {
+    dire(`Le PC de l'atelier envoie le fichier ${quoi === "original" ? "d'origine" : "modifié"}… ${Math.round((Date.now() - debut) / 1000)} s`);
+    await new Promise(r => setTimeout(r, 1500));
+    const e = await (await fetch(`/fs/passerelle/fichiers/${d.id}`)).json();
+    if (e.error) echec(e.error);
+    if (e.statut === "erreur" || e.statut === "expire") echec(e.message || "Le PC de l'atelier n'a pas pu envoyer le fichier.");
+    if (e.statut === "pret") {
+      const r = await fetch(`/fs/passerelle/fichiers/${d.id}/telecharger`);
+      if (!r.ok) echec("Le fichier envoyé par le PC n'a pas pu être lu.");
+      const octets = new Uint8Array(await r.arrayBuffer());
+      if (OCTETS_PC.size >= 6) OCTETS_PC.delete(OCTETS_PC.keys().next().value);
+      OCTETS_PC.set(cle, octets);
+      return octets;
+    }
+  }
+  echec("Le PC de l'atelier n'a pas répondu à temps : vérifie qu'il est allumé et que Carto Matcher y est ouvert.");
 }
 function diffMaskOf(a, b) {
   const m = Math.min(a.length, b.length);
@@ -1546,14 +1581,25 @@ async function doCartes(preset) {
   } else {
     const id = $("#viz_sol").value;
     if (!id) throw new Error("Aucune solution.");
-    fd.append("id", id);
-    fd.append("which", $("#viz_which").value);
     const series = [];
+    ERREUR_PC = "";
     try { series.push({ label: "original", bytes: await fetchBytes(id, "original"), color: VIZ_COLORS[0] }); }
     catch (e) { /* original optionnel */ }
     try { series.push({ label: "solution", bytes: await fetchBytes(id, "solution"), color: VIZ_COLORS[1] }); }
     catch (e) { /* */ }
-    if (!series.length) throw new Error("Fichiers de la fiche introuvables. Réparer les liens ?");
+    if (!series.length) throw new Error(ERREUR_PC || "Fichiers de la fiche introuvables. Réparer les liens ?");
+    vizInfo(`<span class="spin"></span> détection des cartes…`);
+    const duPC = l => OCTETS_PC.get(id + "|" + l), ori = duPC("original"), mod = duPC("solution"), vue = $("#viz_which").value;
+    if (ori || mod) {
+      // les fichiers sont venus du PC : le serveur ne les a pas, la page les lui passe (même choix que « Vue »)
+      const [lu, autre] = vue === "original" ? [ori, null] : vue === "diff" ? [ori, mod] : [mod, ori];
+      if (!lu) throw new Error(ERREUR_PC || `Le fichier ${vue === "solution" ? "modifié" : "d'origine"} de cette fiche n'a pas pu venir du PC.`);
+      fd.append("file", new Blob([lu]), "fichier.bin");
+      if (autre) fd.append("file2", new Blob([autre]), "autre.bin");
+    } else {
+      fd.append("id", id);
+      fd.append("which", vue);
+    }
     window.vizSeries = series;
   }
   const r = await fetch("/maps/scan", { method: "POST", body: fd });

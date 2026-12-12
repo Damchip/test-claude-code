@@ -547,6 +547,14 @@ rouvre. *Supprimer* efface le fichier, les retouches et les notes pour de bon. Q
 effacé (droit à l'effacement), les projets bâtis sur ses fichiers le sont aussi. Enregistrement et suppression sont
 notés au journal.
 
+### Cartes 2D sur l'outil en ligne : les fichiers d'une fiche viennent du PC
+
+Sur l'outil en ligne, les fichiers des fiches restent sur le PC de l'atelier. Quand tu ouvres une « Solution de la
+base » dans l'onglet Cartes 2D (cartes, courbe ou aperçu mémoire), la page demande l'ORI et le MOD au PC par la
+passerelle, comme le bouton « ⬇ Solution » : Carto Matcher doit être ouvert sur le PC. Le serveur ne garde chaque
+fichier que le temps du transfert ; la page le garde en mémoire, donc relancer la détection ne redemande rien. Si le
+PC est éteint ou n'a pas le fichier, le message le dit.
+
 ### Tables touchées par les fiches (onglet Solutions, PC de l'atelier)
 
 Le bloc **Tables touchées par les fiches** nomme, sans IA, les cartes que chaque fiche de la base modifie :
