@@ -14,6 +14,9 @@ douteuse plutôt que d'en afficher 200 fausses dans du padding / du random :
 Les headers programmeur sont retirés avant le scan (corps ECU).
 Aucune donnée ne sort de la machine.
 """
+import array
+import sys
+
 from . import headers
 
 TYPICAL_DIMS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
@@ -21,6 +24,9 @@ TYPICAL_DIMS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
 MIN_AXIS = 4
 MAX_AXIS = 32
 MAX_MAPS = 80
+MAX_COMPTEES = 3000           # tables « à compteurs » rendues au plus
+SEUIL_COMPTEES = 60           # cartes 2D à compteurs à partir desquelles le fichier est tenu pour rangé ainsi
+COMPTE_MAX = 40               # points par axe, au plus
 
 
 def _read(data, off, bits, be):
@@ -194,11 +200,116 @@ def _pack(kind, bits, be, x_off, y_off, data_off, x, y, grid, score, extra=None)
     return rec
 
 
+# --- tables « à compteurs » (Bosch EDC17 / MED17… ) ---------------------------------------------------
+# Rangement : [n1][n2][axe 1 : n1 points][axe 2 : n2 points][n1 × n2 valeurs] pour une carte, [n][axe][n valeurs] pour
+# une courbe, le tout en mots de 16 bits. Les deux compteurs suivis de deux axes strictement croissants sont une
+# signature assez rare pour qu'on s'y fie : mesuré sur un EDC17CV41 contre son Damos, 98 % des cartes 2D ainsi
+# trouvées sont vraies et 85 % des cartes 2D du Damos sont trouvées.
+
+def _mots(data, be):
+    w = array.array("H")
+    w.frombytes(bytes(data[:len(data) & ~1]))
+    if be != (sys.byteorder == "big"):
+        w.byteswap()
+    return w
+
+
+def _croissant(w, i, n):
+    """n mots strictement croissants à partir de i : 1 lus non signés, 2 lus signés, 0 sinon."""
+    p = w[i]
+    ps = p - 65536 if p > 32767 else p
+    ok_u = ok_s = True
+    for k in range(i + 1, i + n):
+        v = w[k]
+        vs = v - 65536 if v > 32767 else v
+        if v <= p:
+            ok_u = False
+        if vs <= ps:
+            ok_s = False
+        if not (ok_u or ok_s):
+            return 0
+        p, ps = v, vs
+    return 1 if ok_u else 2
+
+
+def _comptees(body, be):
+    """Les tables à compteurs du corps : [(type, mot du début, n1, n2, signe axe 1, signe axe 2)]."""
+    w = _mots(body, be)
+    n = len(w)
+    out = []
+    i = 0
+    while i < n - 8:
+        n1 = w[i]
+        if 2 <= n1 <= COMPTE_MAX:
+            n2 = w[i + 1]
+            if 2 <= n2 <= COMPTE_MAX and n1 * n2 >= 6 and i + 2 + n1 + n2 + n1 * n2 <= n:
+                s1 = _croissant(w, i + 2, n1)
+                s2 = s1 and _croissant(w, i + 2 + n1, n2)
+                if s2:
+                    out.append(("2d", i, n1, n2, s1, s2))
+                    i += 2 + n1 + n2 + n1 * n2
+                    continue
+            if n1 >= 4 and i + 1 + 2 * n1 <= n:
+                s1 = _croissant(w, i + 1, n1)
+                if s1:
+                    out.append(("1d", i, n1, 1, s1, 0))
+                    i += 1 + 2 * n1
+                    continue
+        i += 1
+    return w, out
+
+
+def _signes(w, i, n, signe):
+    return [v - 65536 if signe == 2 and v > 32767 else v for v in w[i:i + n]]
+
+
+def find_counted(body, header_len=0, max_maps=MAX_COMPTEES):
+    """Cherche les tables à compteurs dans les deux ordres d'octets. Renvoie (gros-boutiste, cartes) si le fichier
+    est rangé ainsi (au moins SEUIL_COMPTEES cartes 2D dans un ordre, nettement plus que dans l'autre), sinon None."""
+    essais = {be: _comptees(body, be) for be in (False, True)}
+    deux = {be: sum(1 for t in essais[be][1] if t[0] == "2d") for be in essais}
+    be = deux[True] > deux[False]
+    if deux[be] < SEUIL_COMPTEES or deux[be] < 3 * deux[not be]:
+        return None
+    w, trouvees = essais[be]
+    maps = []
+    for kind, i, n1, n2, s1, s2 in trouvees:
+        if kind == "2d":
+            a1, a2, d = i + 2, i + 2 + n1, i + 2 + n1 + n2
+            grid = [list(w[d + r * n2:d + (r + 1) * n2]) for r in range(n1)]
+            # l'axe 1 porte les lignes, l'axe 2 les colonnes (même sens que l'onglet Damos)
+            rec = _pack("2d", 16, be, 2 * a2, 2 * a1, 2 * d, _signes(w, a2, n2, s2), _signes(w, a1, n1, s1), grid, 0.95)
+        else:
+            a1, d = i + 1, i + 1 + n1
+            z = list(w[d:d + n1])
+            if max(z) == min(z) and z[0] in (0, 0xFFFF):
+                continue                                                     # un axe suivi de vide : pas une courbe
+            rec = _pack("1d", 16, be, 2 * a1, None, 2 * d, _signes(w, a1, n1, s1), None, [z], 0.6)
+        rec["offset"] = 2 * i                                                # la table commence à ses compteurs
+        rec["bytes"] = rec["end"] - rec["offset"]
+        rec["layout"] = "comptee"
+        for k in ("offset", "axis_x_off", "axis_y_off", "data_off", "end"):
+            if rec[k] is not None:
+                rec[k] += header_len
+        maps.append(rec)
+    maps.sort(key=lambda m: (m["kind"] != "2d", m["offset"]))
+    return be, maps[:max_maps]
+
+
 def find_maps(data, bits=16, be=False, max_maps=MAX_MAPS):
-    """Retourne une liste de cartes (1d/2d) triée par score, NMS inclus."""
+    """Retourne une liste de cartes (1d/2d). Si le fichier range ses tables « à compteurs » (Bosch), ce sont elles,
+    dans l'ordre des adresses et avec l'ordre d'octets trouvé (« layout »: "comptee"). Sinon la recherche classique
+    (axes collés aux données), triée par score — peu fiable sur les calculateurs récents (« layout »: "classique")."""
     hdr = headers.detect(data)
     body = hdr["body"]
     header_len = hdr["header_len"]
+    if bits == 16:
+        comptees = find_counted(body, header_len)
+        if comptees:
+            return {"header_len": header_len, "header_tool": hdr.get("tool"), "body_size": hdr["body_size"], "maps": comptees[1],
+                    "scanned": True, "bits": 16, "endian": "be" if comptees[0] else "le", "layout": "comptee",
+                    "endian_demande": "be" if be else "le",
+                    "deux_d": sum(1 for m in comptees[1] if m["kind"] == "2d")}
     axes = _collect_axes(body, bits=bits, be=be)
     by_off = {}
     for a in axes:
@@ -311,6 +422,7 @@ def find_maps(data, bits=16, be=False, max_maps=MAX_MAPS):
         "scanned": True,
         "bits": bits,
         "endian": "be" if be else "le",
+        "layout": "classique",
     }
 
 

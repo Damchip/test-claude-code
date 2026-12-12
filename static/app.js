@@ -1301,7 +1301,7 @@ function renderMapList() {
     const chg = m.changed ? `<span class="mi-chg">Δ ${m.changed_bytes} o</span>` : "";
     const kind = m.kind === "1d" ? "1D" : "2D";
     return `<button type="button" class="viz-map-item ${i === window.vizMapIdx ? "on" : ""}" data-i="${i}">
-      <div class="mi-top"><span>${kind} ${m.rows}×${m.cols}</span>${chg}</div>
+      <div class="mi-top"><span>${kind} ${m.kind === "1d" ? m.cols + " points" : m.rows + "×" + m.cols}</span>${chg}</div>
       <div class="mi-sub">0x${Number(m.offset).toString(16)} · ${m.bits}-bit ${m.endian.toUpperCase()}
         · ${m.zmin}–${m.zmax}</div>
     </button>`;
@@ -1610,8 +1610,18 @@ async function doCartes(preset) {
   const note = d.header_len
     ? ` · header ${d.header_tool || ""} +0x${Number(d.header_len).toString(16)} retiré`
     : "";
-  vizInfo(`${window.vizMaps.length} carte(s) · ${d.bits}-bit ${d.endian.toUpperCase()}
-    · corps ${Number(d.body_size).toLocaleString("fr")} o${nChg ? " · " + nChg + " modifiée(s)" : ""}${note}`);
+  if (d.layout === "comptee") {
+    // tables « à compteurs » (Bosch) : signature fiable, et l'ordre des octets est celui que le fichier montre
+    const c1 = window.vizMaps.length - d.deux_d, ordre = d.endian === "be" ? "Motorola (BE)" : "Intel (LE)";
+    if ($("#viz_map_endian").value !== d.endian) $("#viz_map_endian").value = d.endian;
+    vizInfo(`<b>${d.deux_d}</b> carte${d.deux_d > 1 ? "s" : ""} 2D et <b>${c1}</b> courbe${c1 > 1 ? "s" : ""} · tables à compteurs (rangement Bosch), dans l'ordre des adresses
+      · octets ${ordre}${d.endian_demande !== d.endian ? " — détectés, la liste « Octets » a été corrigée" : ""}${nChg ? " · " + nChg + " modifiée(s)" : ""}${note}`);
+  } else {
+    vizInfo(`${window.vizMaps.length} carte(s) possible(s) · ${d.bits}-bit ${d.endian.toUpperCase()}
+      · corps ${Number(d.body_size).toLocaleString("fr")} o${nChg ? " · " + nChg + " modifiée(s)" : ""}${note}
+      <br><span class="viz-doute">⚠ Ce fichier ne range pas ses tables « à compteurs » : la liste vient d'une recherche à l'aveugle, où la plupart des propositions sont fausses
+      (mesuré : 3 vraies sur 80 sur un Marelli). Pour les vraies cartes de ce calculateur, il faut son Damos ou son A2L (onglet Damos).</span>`);
+  }
   const idx = preset
     ? 0
     : Math.max(0, window.vizMaps.findIndex(m => m.changed));
@@ -1720,7 +1730,8 @@ function renderCurve() {
   const series = window.vizSeries;
   if (!series || !series.length) return;
   const bits = parseInt($("#viz_bits").value, 10), be = $("#viz_endian").value === "be";
-  const bps = bits / 8, maxVal = Math.pow(2, bits) - 1;
+  const bps = bits / 8, plein = Math.pow(2, bits), signe = $("#viz_signe").checked;
+  const lire = (octets, i) => { const v = sampleAt(octets, i, bits, be); return signe && v >= plein / 2 ? v - plein : v; };
   const total = curveTotal();
   curveCount = Math.max(16, Math.min(curveCount, total));
   const maxStart = Math.max(0, total - curveCount);
@@ -1746,12 +1757,26 @@ function renderCurve() {
     ctx.fillRect(x0, 0, w, plotH);
     if (cur) { ctx.strokeStyle = "rgba(255,120,40,0.85)"; ctx.lineWidth = 1; ctx.strokeRect(x0, 0, w, plotH); }
   }
+  // échelle verticale : tout le type, ou — par défaut — ce que la fenêtre montre vraiment (avec un peu de marge)
+  let bas = signe ? -plein / 2 : 0, haut = signe ? plein / 2 - 1 : plein - 1;
+  if ($("#viz_autoy").checked) {
+    let mn = Infinity, mx = -Infinity;
+    const pas = Math.max(1, Math.floor(curveCount / 200000));                       // très grande fenêtre : un échantillon suffit
+    for (const s of series) for (let i = 0; i < curveCount && curveStart + i < total; i += pas) {
+      const v = lire(s.bytes, curveStart + i);
+      if (v < mn) mn = v;
+      if (v > mx) mx = v;
+    }
+    if (mn <= mx) { const marge = Math.max(1, (mx - mn) * 0.06); bas = Math.max(bas, Math.floor(mn - marge)); haut = Math.min(haut, Math.ceil(mx + marge)); }
+  }
+  const etendue = Math.max(1, haut - bas), yDe = v => plotH - (Math.min(haut, Math.max(bas, v)) - bas) / etendue * plotH;
+  window.curveVue = { bas, haut, bits, be, bps, signe, total };
   // grille + axe Y
   ctx.font = "10px monospace"; ctx.textBaseline = "middle";
   for (let g = 0; g <= 4; g++) {
     const y = plotH - g / 4 * plotH;
     ctx.strokeStyle = "#2a3242"; ctx.beginPath(); ctx.moveTo(PADL, y); ctx.lineTo(W, y); ctx.stroke();
-    ctx.fillStyle = "#8b97a7"; ctx.textAlign = "right"; ctx.fillText(Math.round(maxVal * g / 4), PADL - 6, y);
+    ctx.fillStyle = "#8b97a7"; ctx.textAlign = "right"; ctx.fillText(Math.round(bas + etendue * g / 4), PADL - 6, y);
   }
   // axe X (offsets)
   ctx.textAlign = "center"; ctx.textBaseline = "top";
@@ -1767,18 +1792,22 @@ function renderCurve() {
     if (!envelope) {
       ctx.beginPath();
       for (let i = 0; i < count && start + i < total; i++) {
-        const v = sampleAt(s.bytes, start + i, bits, be);
+        const v = lire(s.bytes, start + i);
         const x = PADL + (count > 1 ? i / (count - 1) : 0) * plotW;
-        const y = plotH - v / maxVal * plotH;
+        const y = yDe(v);
         i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
       }
       ctx.stroke();
+      if (count <= 160) {                                                        // peu de valeurs : un point par valeur
+        ctx.fillStyle = s.color;
+        for (let i = 0; i < count && start + i < total; i++) ctx.fillRect(PADL + (count > 1 ? i / (count - 1) : 0) * plotW - 1.5, yDe(lire(s.bytes, start + i)) - 1.5, 3, 3);
+      }
     } else {
       const spp = count / plotW;
       const colMin = new Float64Array(plotW).fill(Infinity);
       const colMax = new Float64Array(plotW).fill(-Infinity);
       for (let i = 0; i < count && start + i < total; i++) {
-        const v = sampleAt(s.bytes, start + i, bits, be);
+        const v = lire(s.bytes, start + i);
         let c = (i / spp) | 0; if (c >= plotW) c = plotW - 1;
         if (v < colMin[c]) colMin[c] = v;
         if (v > colMax[c]) colMax[c] = v;
@@ -1787,8 +1816,8 @@ function renderCurve() {
       for (let c = 0; c < plotW; c++) {
         if (colMax[c] === -Infinity) continue;
         const x = PADL + c + 0.5;
-        ctx.moveTo(x, plotH - colMin[c] / maxVal * plotH);
-        ctx.lineTo(x, plotH - colMax[c] / maxVal * plotH);
+        ctx.moveTo(x, yDe(colMin[c]));
+        ctx.lineTo(x, yDe(colMax[c]) - 0.5);
       }
       ctx.stroke();
     }
@@ -1797,6 +1826,51 @@ function renderCurve() {
   $("#viz_pos_label").innerHTML = `${leg} &nbsp;·&nbsp; offset 0x${(start * bps).toString(16)} `
     + `· ${count.toLocaleString("fr")} valeurs ${bits}-bit ${be ? "BE" : "LE"}`
     + `${envelope ? " (enveloppe min/max)" : ""} · total ${total.toLocaleString("fr")}`;
+  curveOverviewDraw();
+}
+
+/* Vue d'ensemble : tout le fichier sur une bande. En clair ce qui porte des données, en sombre le vide (00 / FF) ;
+   les différences en orange ; le cadre blanc est la fenêtre de la courbe. Calculée une fois par chargement. */
+const OV_W = 1100, OV_H = 30;
+function curveOverviewBuild() {
+  const s = window.vizSeries && window.vizSeries[0];
+  if (!s) { window.curveOv = null; return; }
+  const n = s.bytes.length, dens = new Float32Array(OV_W), par = n / OV_W;
+  for (let c = 0; c < OV_W; c++) {
+    const a = Math.floor(c * par), b = Math.max(a + 1, Math.floor((c + 1) * par)), pas = Math.max(1, Math.floor((b - a) / 96));
+    let plein = 0, vus = 0;
+    for (let i = a; i < b; i += pas) { const o = s.bytes[i]; if (o !== 0 && o !== 0xFF) plein++; vus++; }
+    dens[c] = vus ? plein / vus : 0;
+  }
+  window.curveOv = { dens, n };
+}
+function curveOverviewDraw() {
+  const cv = $("#viz_overview"), ov = window.curveOv;
+  if (!cv || !ov) return;
+  cv.width = OV_W; cv.height = OV_H;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#0e1116"; ctx.fillRect(0, 0, OV_W, OV_H);
+  for (let c = 0; c < OV_W; c++) {
+    if (ov.dens[c] <= 0) continue;
+    ctx.fillStyle = `rgba(120,170,255,${0.18 + 0.72 * ov.dens[c]})`;
+    ctx.fillRect(c, OV_H - 4 - ov.dens[c] * (OV_H - 8), 1, 4 + ov.dens[c] * (OV_H - 8));
+  }
+  ctx.fillStyle = "rgba(255,120,40,0.9)";
+  for (const r of (window.vizDiffRegions || [])) ctx.fillRect(Math.floor(r[0] / ov.n * OV_W), 0, Math.max(1, Math.ceil((r[1] - r[0] + 1) / ov.n * OV_W)), 4);
+  const bps = curveBps(), x0 = curveStart * bps / ov.n * OV_W, w = Math.max(3, curveCount * bps / ov.n * OV_W);
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.strokeRect(Math.min(OV_W - w, x0) + 0.75, 0.75, w - 1.5, OV_H - 1.5);
+}
+// La courbe s'ouvre là où le fichier porte des données, pas sur le vide du début
+function curvePremierePlace() {
+  const s = window.vizSeries && window.vizSeries[0];
+  if (!s) return 0;
+  const b = s.bytes, bps = curveBps();
+  for (let i = 0; i + 64 <= b.length; i += 64) {
+    let plein = 0;
+    for (let k = 0; k < 64; k += 2) if (b[i + k] !== 0 && b[i + k] !== 0xFF) plein++;
+    if (plein >= 8) return Math.floor(i / bps);
+  }
+  return 0;
 }
 
 function zoomCurve(factor, centerSample) {
@@ -1818,7 +1892,8 @@ async function doCurve() {
 function setupCurveView() {
   const w = $("#viz_window").value;
   curveCount = (w === "all") ? curveTotal() : parseInt(w, 10);
-  curveStart = 0;
+  curveStart = (w === "all") ? 0 : curvePremierePlace();
+  curveOverviewBuild();
   // zones de différence si 2 séries (avant/après, original/solution, 2 fichiers)
   if (window.vizSeries.length === 2) {
     window.vizDiffRegions = diffRegions(window.vizSeries[0].bytes, window.vizSeries[1].bytes, 64);
@@ -1834,7 +1909,8 @@ function setupCurveView() {
   $("#viz_nav").classList.remove("hidden");
   const note = window.vizNote ? ` · ${window.vizNote}` : "";
   const dn = hasDiff ? ` · ${window.vizDiffRegions.length} zone(s) de différence surlignées (◀ Δ / Δ ▶)` : "";
-  vizInfo(`Courbe — molette pour zoomer, barre pour défiler.${dn}${note}`);
+  if (hasDiff) { const bps = curveBps(); curveStart = Math.max(0, Math.floor(window.vizDiffRegions[0][0] / bps) - Math.floor(curveCount / 4)); }   // deux fichiers : on ouvre sur la première différence
+  vizInfo(`Courbe — molette pour zoomer, glisser ou barre pour défiler, bande du haut pour sauter ailleurs.${dn}${note}`);
   renderCurve();
 }
 
@@ -1926,8 +2002,38 @@ $("#viz_window").addEventListener("change", () => {
   curveCount = (w === "all") ? curveTotal() : parseInt(w, 10);
   renderCurve();
 });
-["viz_bits", "viz_endian"].forEach(id =>
+["viz_bits", "viz_endian", "viz_autoy", "viz_signe"].forEach(id =>
   $("#" + id).addEventListener("change", () => { if (window.vizSeries.length) renderCurve(); }));
+// bande d'ensemble : un clic (ou un glisser) y centre la fenêtre
+(() => {
+  const ov = $("#viz_overview"); let tenu = false;
+  const aller = e => {
+    if (!window.curveOv || !window.vizSeries.length) return;
+    const r = ov.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    curveStart = Math.round(f * window.curveOv.n / curveBps() - curveCount / 2); renderCurve();
+  };
+  ov.addEventListener("mousedown", e => { tenu = true; aller(e); });
+  ov.addEventListener("mousemove", e => { if (tenu) aller(e); });
+  window.addEventListener("mouseup", () => { tenu = false; });
+})();
+// courbe : glisser pour défiler, survol pour lire l'adresse et la valeur
+(() => {
+  const cv = $("#viz_curve_canvas"), PADL = 50, W = 1100; let depart = null;
+  const rang = e => { const r = cv.getBoundingClientRect(); return ((e.clientX - r.left) / r.width * W - PADL) / (W - PADL); };
+  cv.addEventListener("mousedown", e => { if (window.vizSeries.length) { depart = { f: rang(e), start: curveStart }; cv.style.cursor = "grabbing"; } });
+  window.addEventListener("mouseup", () => { depart = null; cv.style.cursor = ""; });
+  cv.addEventListener("mouseleave", () => { $("#viz_survol").textContent = ""; });
+  cv.addEventListener("mousemove", e => {
+    const v = window.curveVue;
+    if (!v || !window.vizSeries.length) return;
+    const f = rang(e);
+    if (depart) { curveStart = Math.round(depart.start - (f - depart.f) * curveCount); renderCurve(); return; }
+    if (f < 0 || f > 1) { $("#viz_survol").textContent = ""; return; }
+    const i = Math.min(v.total - 1, curveStart + Math.round(f * (curveCount - 1))), plein = Math.pow(2, v.bits);
+    const val = s => { const x = sampleAt(s.bytes, i, v.bits, v.be); return v.signe && x >= plein / 2 ? x - plein : x; };
+    $("#viz_survol").textContent = `0x${(i * v.bps).toString(16).toUpperCase()} : ` + window.vizSeries.map(s => (window.vizSeries.length > 1 ? s.label + " " : "") + val(s)).join(" · ");
+  });
+})();
 $("#viz_go").onclick = () => {
   const t = $("#viz_addr").value.trim(); if (!t) return;
   const off = t.toLowerCase().startsWith("0x") ? parseInt(t, 16) : parseInt(t, 10);

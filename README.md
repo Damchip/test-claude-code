@@ -547,6 +547,24 @@ rouvre. *Supprimer* efface le fichier, les retouches et les notes pour de bon. Q
 effacé (droit à l'effacement), les projets bâtis sur ses fichiers le sont aussi. Enregistrement et suppression sont
 notés au journal.
 
+### Cartes 2D : détection des tables « à compteurs » et courbe lisible
+
+**Détection.** Les calculateurs Bosch (EDC17, MED17…) rangent leurs tables avec leurs compteurs : deux mots donnant
+le nombre de points, les deux axes, puis les valeurs. Cette signature est assez rare pour qu'on s'y fie :
+
+- quand un fichier est rangé ainsi, « Détecter » liste ces tables dans l'ordre des adresses, cartes 2D d'abord, puis
+  les courbes — sans la limite de 80. Mesuré sur un EDC17CV41 contre son Damos : 789 cartes 2D trouvées dont 771
+  vraies (98 %), soit 85 % des cartes 2D de même taille du Damos ; pour les courbes, 800 vraies sur 1 199 ;
+- l'ordre des octets est trouvé tout seul : la liste « Octets » est corrigée si elle était fausse ;
+- quand le fichier n'est pas rangé ainsi (Marelli, Denso…), l'ancienne recherche à l'aveugle reste proposée, avec un
+  avertissement : la plupart de ses propositions sont fausses (3 vraies sur 80 sur un Marelli). Pour ces
+  calculateurs, seules les cartes d'un Damos ou d'un A2L sont fiables (onglet Damos).
+
+**Courbe.** Une bande montre tout le fichier (clair = données, sombre = vide, orange = différences) : un clic y
+amène la fenêtre. L'échelle verticale suit ce qui est affiché (case « Échelle verticale automatique »), les valeurs
+peuvent être lues signées, la courbe se fait glisser, et le survol donne l'adresse et la valeur. Avec deux fichiers,
+la courbe s'ouvre sur la première différence.
+
 ### Cartes 2D sur l'outil en ligne : les fichiers d'une fiche viennent du PC
 
 Sur l'outil en ligne, les fichiers des fiches restent sur le PC de l'atelier. Quand tu ouvres une « Solution de la

@@ -550,6 +550,11 @@ table.tarifs td.tarifs-champs,table.tarifs td:last-child{padding-top:9px}
 .dm-titre{margin:0;font-family:var(--mono);font-size:16px}
 .dm-desc{margin:4px 0 10px;font-size:13.5px}
 .dm-etoile{color:var(--warn)}
+.viz-doute{color:var(--warn)}
+.viz-curve-outils{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 8px;font-size:12.5px}
+.viz-survol{font-family:var(--mono);font-size:12px;color:var(--ink);margin-left:auto;min-height:16px}
+#viz_overview{display:block;width:100%;max-width:1100px;height:30px;border:1px solid var(--line);border-bottom:0;cursor:pointer}
+#viz_curve_canvas{cursor:grab}
 .st-bloc{margin:0 0 14px}
 .st-bloc .st-sans{margin:8px 0}
 .st-bloc #st_filtre{flex:1;min-width:260px}

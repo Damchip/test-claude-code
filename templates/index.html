@@ -990,7 +990,16 @@
     </div>
 
     <div class="viz-canvas-wrap" id="viz_panels"></div>
-    <div id="viz_curve_wrap" class="hidden"><canvas id="viz_curve_canvas"></canvas></div>
+    <div id="viz_curve_wrap" class="hidden">
+      <div class="viz-curve-outils">
+        <label class="dm-case" title="L'axe vertical suit les valeurs visibles au lieu d'aller de 0 au maximum du type"><input type="checkbox" id="viz_autoy" checked> Échelle verticale automatique</label>
+        <label class="dm-case" title="Lire les valeurs comme des nombres signés"><input type="checkbox" id="viz_signe"> Signé</label>
+        <span class="muted small">Vue d'ensemble du fichier : clique pour y aller. Sur la courbe : molette pour zoomer, glisser pour défiler.</span>
+        <span id="viz_survol" class="viz-survol"></span>
+      </div>
+      <canvas id="viz_overview" title="Tout le fichier : en clair les données, en sombre le vide ; le cadre montre ce que la courbe affiche"></canvas>
+      <canvas id="viz_curve_canvas"></canvas>
+    </div>
   </main>
 
   <main id="view-batch" class="hidden">

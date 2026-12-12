@@ -3,6 +3,13 @@
 La version est affichée dans l'en-tête de l'interface (à côté de « local · hors-ligne »)
 et dans la fenêtre noire au démarrage.
 
+## v1.92.0
+**Cartes 2D : vraie détection sur les Bosch, courbe lisible**
+- Détection des tables « à compteurs » (rangement Bosch) : sur un EDC17CV41, 789 cartes 2D trouvées dont 771
+  vraies, là où l'ancienne recherche en donnait 2 sur 80. Ordre des octets trouvé tout seul, liste complète.
+- Les fichiers qui ne sont pas rangés ainsi gardent l'ancienne recherche, avec un avertissement sur sa fiabilité.
+- Courbe : vue d'ensemble cliquable du fichier, échelle verticale automatique, valeurs signées, glisser, survol.
+
 ## v1.91.0
 **Outil en ligne : Cartes 2D ouvre les fiches de la base**
 - « Solution de la base » dans Cartes 2D répondait « Fichiers de la fiche introuvables » en ligne. La page demande
