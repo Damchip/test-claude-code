@@ -29,7 +29,8 @@ def fabriquer(n2d, n1d, be=False, graine=7, signe_tous_les=5):
             n1, n2 = r.randrange(3, 17), r.randrange(3, 17)
             s1, s2 = (k % signe_tous_les == 0), False
             a1, a2 = axe(n1, s1), axe(n2, s2)
-            z = [[r.randrange(0, 4000) + 37 * i + 11 * j for j in range(n2)] for i in range(n1)]
+            base = r.randrange(200, 3000)
+            z = [[base + 120 * i + 45 * j + r.randrange(0, 6) for j in range(n2)] for i in range(n1)]      # une carte régulière
             corps += struct.pack(o + "HH", n1, n2) + struct.pack(o + f"{n1}{'h' if s1 else 'H'}", *a1) + struct.pack(o + f"{n2}H", *a2)
             donnees = len(corps)
             for ligne in z:
@@ -64,14 +65,29 @@ class TablesAComptesTests(unittest.TestCase):
                 self.assertEqual(d["z"], v["z"])
         self.assertEqual(out["deux_d"], sum(1 for m in out["maps"] if m["kind"] == "2d"))
         self.assertTrue(90 <= out["deux_d"] <= 93, out["deux_d"])                          # pas de fausses cartes en nombre
-        deux = [m["offset"] for m in out["maps"] if m["kind"] == "2d"]
+        deux = [m["offset"] for m in out["maps"] if m["kind"] == "2d" and not m.get("doute")]
         self.assertEqual(deux, sorted(deux))                                              # dans l'ordre des adresses, les 2D d'abord
         self.assertEqual(out["maps"][len(deux)]["kind"], "1d")
+        self.assertTrue(out["douteuses"] <= 4, out["douteuses"])                          # des cartes régulières ne sont pas mises en doute
 
     def test_intel_et_motorola_trouves_tout_seuls(self):
         for be in (False, True):
             for demande in (False, True):
                 self.juger(be, demande)
+
+    def test_carte_en_dents_de_scie_douteuse(self):
+        corps, verite = fabriquer(70, 5)
+        r = random.Random(11)
+        liste = struct.pack("<HH6H6H", 6, 6, *range(100, 106), *range(900, 906)) + struct.pack("<36H", *[r.choice((3, 60000, 12, 41000)) for _ in range(36)])
+        plate = struct.pack("<HH4H4H16H", 4, 4, 1, 2, 3, 4, 10, 20, 30, 40, *([777] * 16))
+        debut = len(corps) + 64
+        out = mapsmod.find_maps(corps + b"\xFF" * 64 + liste + b"\xFF" * 64 + plate + b"\xFF" * 64)
+        par = {m["offset"]: m for m in out["maps"]}
+        self.assertEqual((par[debut].get("doute"), par[debut + len(liste) + 64].get("doute"), out["douteuses"] >= 1), (True, None, True))
+        self.assertEqual(out["maps"][-1].get("doute"), True)                              # les douteuses ferment la liste, après les courbes
+        self.assertTrue(all(not m.get("doute") for m in out["maps"][:60]))
+        sures = [m for m in out["maps"] if m["kind"] == "2d" and not m.get("doute")]
+        self.assertTrue(len(sures) >= 60)                                                 # des cartes régulières ne sont pas mises en doute en nombre
 
     def test_axe_signe(self):
         corps, verite = fabriquer(70, 0)
@@ -125,6 +141,11 @@ class TablesAComptesTests(unittest.TestCase):
             outil.PROD = prod
         self.assertEqual((d["layout"], d["endian"], d["endian_demande"], d["deux_d"] >= 90), ("comptee", "le", "be", True))
         self.assertTrue(len(d["maps"]) > mapsmod.MAX_MAPS)                                 # la liste n'est plus coupée à 80
+        self.assertEqual(d["trouvees"], len(d["maps"]))
+        import unittest.mock as mock
+        with mock.patch.object(mapsmod, "MAX_COMPTEES", 6000):
+            be, cartes, total = mapsmod.find_counted(corps, max_maps=40)                  # liste coupée : le total reste dit, les 2D passent d'abord
+        self.assertEqual((len(cartes), total > 100, {m["kind"] for m in cartes}), (40, True, {"2d"}))
         with open(os.path.join(ROOT, "static", "app.js"), encoding="utf-8") as fh:
             js = fh.read()
         with open(os.path.join(ROOT, "templates", "index.html"), encoding="utf-8") as fh:

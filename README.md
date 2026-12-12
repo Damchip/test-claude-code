@@ -555,6 +555,8 @@ le nombre de points, les deux axes, puis les valeurs. Cette signature est assez 
 - quand un fichier est rangé ainsi, « Détecter » liste ces tables dans l'ordre des adresses, cartes 2D d'abord, puis
   les courbes — sans la limite de 80. Mesuré sur un EDC17CV41 contre son Damos : 789 cartes 2D trouvées dont 771
   vraies (98 %), soit 85 % des cartes 2D de même taille du Damos ; pour les courbes, 800 vraies sur 1 199 ;
+- une carte 2D dont les valeurs sont en dents de scie (souvent une liste triée d'identifiants, pas une carte) est
+  marquée « douteuse » et rangée en fin de liste ;
 - l'ordre des octets est trouvé tout seul : la liste « Octets » est corrigée si elle était fausse ;
 - quand le fichier n'est pas rangé ainsi (Marelli, Denso…), l'ancienne recherche à l'aveugle reste proposée, avec un
   avertissement : la plupart de ses propositions sont fausses (3 vraies sur 80 sur un Marelli). Pour ces

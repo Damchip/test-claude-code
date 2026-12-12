@@ -24,9 +24,10 @@ TYPICAL_DIMS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
 MIN_AXIS = 4
 MAX_AXIS = 32
 MAX_MAPS = 80
-MAX_COMPTEES = 3000           # tables « à compteurs » rendues au plus
+MAX_COMPTEES = 6000           # tables « à compteurs » rendues au plus (un MG1 en porte plus de 5 000)
 SEUIL_COMPTEES = 60           # cartes 2D à compteurs à partir desquelles le fichier est tenu pour rangé ainsi
 COMPTE_MAX = 40               # points par axe, au plus
+LISSE_SUR = 0.6               # régularité en dessous de laquelle une carte 2D non plate est tenue pour douteuse
 
 
 def _read(data, off, bits, be):
@@ -279,6 +280,11 @@ def find_counted(body, header_len=0, max_maps=MAX_COMPTEES):
             grid = [list(w[d + r * n2:d + (r + 1) * n2]) for r in range(n1)]
             # l'axe 1 porte les lignes, l'axe 2 les colonnes (même sens que l'onglet Damos)
             rec = _pack("2d", 16, be, 2 * a2, 2 * a1, 2 * d, _signes(w, a2, n2, s2), _signes(w, a1, n1, s1), grid, 0.95)
+            # une vraie carte est plate ou régulière ; des valeurs en dents de scie sous deux « axes » sont le plus souvent
+            # une liste triée d'identifiants (mesuré sur EDC17 : 4 vraies cartes seulement sous ce seuil, pour 9 fausses)
+            if rec["zmin"] != rec["zmax"] and _smoothness(grid) < LISSE_SUR:
+                rec["doute"] = True
+                rec["score"] = 0.4
         else:
             a1, d = i + 1, i + 1 + n1
             z = list(w[d:d + n1])
@@ -292,8 +298,8 @@ def find_counted(body, header_len=0, max_maps=MAX_COMPTEES):
             if rec[k] is not None:
                 rec[k] += header_len
         maps.append(rec)
-    maps.sort(key=lambda m: (m["kind"] != "2d", m["offset"]))
-    return be, maps[:max_maps]
+    maps.sort(key=lambda m: (2 if m.get("doute") else m["kind"] != "2d", m["offset"]))      # cartes sûres, courbes, puis douteuses
+    return be, maps[:max_maps], len(maps)
 
 
 def find_maps(data, bits=16, be=False, max_maps=MAX_MAPS):
@@ -309,7 +315,8 @@ def find_maps(data, bits=16, be=False, max_maps=MAX_MAPS):
             return {"header_len": header_len, "header_tool": hdr.get("tool"), "body_size": hdr["body_size"], "maps": comptees[1],
                     "scanned": True, "bits": 16, "endian": "be" if comptees[0] else "le", "layout": "comptee",
                     "endian_demande": "be" if be else "le",
-                    "deux_d": sum(1 for m in comptees[1] if m["kind"] == "2d")}
+                    "deux_d": sum(1 for m in comptees[1] if m["kind"] == "2d"), "trouvees": comptees[2],
+                    "douteuses": sum(1 for m in comptees[1] if m.get("doute"))}
     axes = _collect_axes(body, bits=bits, be=be)
     by_off = {}
     for a in axes:

@@ -1301,7 +1301,7 @@ function renderMapList() {
     const chg = m.changed ? `<span class="mi-chg">Δ ${m.changed_bytes} o</span>` : "";
     const kind = m.kind === "1d" ? "1D" : "2D";
     return `<button type="button" class="viz-map-item ${i === window.vizMapIdx ? "on" : ""}" data-i="${i}">
-      <div class="mi-top"><span>${kind} ${m.kind === "1d" ? m.cols + " points" : m.rows + "×" + m.cols}</span>${chg}</div>
+      <div class="mi-top"><span>${kind} ${m.kind === "1d" ? m.cols + " points" : m.rows + "×" + m.cols}${m.doute ? ' <span class="viz-doute" title="Valeurs en dents de scie : sans doute pas une carte">douteuse</span>' : ""}</span>${chg}</div>
       <div class="mi-sub">0x${Number(m.offset).toString(16)} · ${m.bits}-bit ${m.endian.toUpperCase()}
         · ${m.zmin}–${m.zmax}</div>
     </button>`;
@@ -1614,8 +1614,8 @@ async function doCartes(preset) {
     // tables « à compteurs » (Bosch) : signature fiable, et l'ordre des octets est celui que le fichier montre
     const c1 = window.vizMaps.length - d.deux_d, ordre = d.endian === "be" ? "Motorola (BE)" : "Intel (LE)";
     if ($("#viz_map_endian").value !== d.endian) $("#viz_map_endian").value = d.endian;
-    vizInfo(`<b>${d.deux_d}</b> carte${d.deux_d > 1 ? "s" : ""} 2D et <b>${c1}</b> courbe${c1 > 1 ? "s" : ""} · tables à compteurs (rangement Bosch), dans l'ordre des adresses
-      · octets ${ordre}${d.endian_demande !== d.endian ? " — détectés, la liste « Octets » a été corrigée" : ""}${nChg ? " · " + nChg + " modifiée(s)" : ""}${note}`);
+    vizInfo(`<b>${d.deux_d}</b> carte${d.deux_d > 1 ? "s" : ""} 2D et <b>${c1}</b> courbe${c1 > 1 ? "s" : ""} · tables à compteurs (rangement Bosch), dans l'ordre des adresses${d.douteuses ? ` · dont ${d.douteuses} carte${d.douteuses > 1 ? "s" : ""} 2D douteuse${d.douteuses > 1 ? "s" : ""} (valeurs en dents de scie : souvent une liste d'identifiants), rangée${d.douteuses > 1 ? "s" : ""} en fin de liste` : ""}
+      · octets ${ordre}${d.endian_demande !== d.endian ? " — détectés, la liste « Octets » a été corrigée" : ""}${d.trouvees > window.vizMaps.length ? ` · liste limitée aux ${window.vizMaps.length} premières sur ${d.trouvees}` : ""}${nChg ? " · " + nChg + " modifiée(s)" : ""}${note}`);
   } else {
     vizInfo(`${window.vizMaps.length} carte(s) possible(s) · ${d.bits}-bit ${d.endian.toUpperCase()}
       · corps ${Number(d.body_size).toLocaleString("fr")} o${nChg ? " · " + nChg + " modifiée(s)" : ""}${note}
